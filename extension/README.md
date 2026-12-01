@@ -1,4 +1,4 @@
-# KM Ticket Copier v1.3.9
+# KM Ticket Copier v1.4.0
 
 The popup has 3 steps: **① Target sheet → ② Tickets → ③ Run & results**. It uses no tokens or keys, only your existing Jira and Google logins in Chrome plus offline rule checks (flag, ID, sheet ID).
 
@@ -38,6 +38,13 @@ The check runs again automatically before each batch (results are cached for 10 
 1. Unzip, then open `chrome://extensions` and turn on **Developer mode**.
 2. Click **Load unpacked** and select the `km-ticket-copier` folder. Pin it from the 🧩 menu.
 3. When updating to a new version, unzip over the old folder, then click ↻ on the extension card.
+
+### New version notice
+
+Each time you open the popup (at most once every 30 minutes), the extension checks the repo's latest GitHub release. If it's newer than the installed version, a blue bar at the top says **"New version … is available"**. **Download** opens the release page. Click **×** to hide the bar until the next version comes out.
+
+- It uses your GitHub login in Chrome. The repo is private, so you only see the notice if you're signed in to github.com in this Chrome with an account that can see the repo. Otherwise nothing is shown and nothing breaks.
+- It only reads `github.com/ttri71/km-ticket-copier/releases/latest`. No tokens are used.
 
 ## Using it
 
@@ -82,6 +89,6 @@ Use **Run again** on a cancelled card to restart it. Cancelling needs KM Tools v
 
 - **Jira:** read only. A lock blocks every Jira request except reading one ticket.
 - **No tokens:** nothing to copy or store. The web app is deployed as *Only myself*, so only your own Google login can call it.
-- **Network:** the extension only talks to `script.google.com/…/s/…/exec` web apps (personal `macros/s/…` or company `a/macros/yourdomain/s/…`).
+- **Network:** the extension only talks to `script.google.com/…/s/…/exec` web apps (personal `macros/s/…` or company `a/macros/yourdomain/s/…`), plus one read of `github.com/ttri71/km-ticket-copier/releases/latest` for the new version notice.
 - **Every request carries the target sheet's ID.** KM Tools refuses it if the ID isn't its own sheet, so data can't land in the wrong sheet.
 - **KM Tools:** reads source sheets only, and its `guard_()` lock blocks writes anywhere except its own sheet. Existing tabs are never changed.

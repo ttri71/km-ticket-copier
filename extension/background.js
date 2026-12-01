@@ -6,13 +6,18 @@ const STUCK_MS = 8 * 60 * 1000;
 const VERIFY_TTL = 10 * 60 * 1000;
 const MIN_VERSION = 2.8;
 const WATCH_MIN = 0.5;   // watchdog: wakes the worker every 30 s if Chrome paused it
+// New-version check: reads the repo's latest GitHub release page with the user's own GitHub login (private repo).
+const REPO = 'ttri71/km-ticket-copier';
+const RELEASES = `https://github.com/${REPO}/releases`;
+const UPDATE_TTL = 30 * 60 * 1000;   // popup opens check GitHub at most once every 30 min
 let spinFrame = 0, spinTimer = null;
 // Personal: script.google.com/macros/s/ID/exec · Company (Workspace): script.google.com/a/macros/DOMAIN/s/ID/exec
 const APP_URL_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[\w.-]+|macros(?:\/u\/\d+)?)\/s\/[\w-]+\/exec$/;
 const cleanUrl = u => String(u || '').trim().replace(/[?#].*$/, '').replace(/\/$/, '');
 let running = false;
 
-// HARD LOCK: the extension may only READ from Jira, and may only send to a Google Apps Script web app.
+// HARD LOCK: the extension may only READ from Jira, may only send to a Google Apps Script web app,
+// and may only READ this repo's "latest release" page on GitHub.
 const rawFetch = self.fetch.bind(self);
 self.fetch = (url, opts = {}) => {
   const u = new URL(String(url), self.location.href);
@@ -23,6 +28,10 @@ self.fetch = (url, opts = {}) => {
   } else if (u.hostname.endsWith('atlassian.net')) {
     if (method !== 'GET' || !/^\/rest\/api\/3\/issue\/[A-Z][A-Z0-9]+-\d+$/.test(u.pathname)) {
       return Promise.reject(new Error('BLOCKED: the extension never changes Jira (only reads tickets)'));
+    }
+  } else if (u.hostname === 'github.com') {
+    if (method !== 'GET' || u.pathname !== `/${REPO}/releases/latest`) {
+      return Promise.reject(new Error('BLOCKED: the extension only reads its own latest release on GitHub'));
     }
   } else if (!/^script\.google(usercontent)?\.com$/.test(u.hostname)) {
     return Promise.reject(new Error('BLOCKED: unexpected address ' + u.hostname));
@@ -63,6 +72,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, send) => {
       else if (msg.type === 'saveTarget') send(await saveTarget(msg.target, msg.makeActive));
       else if (msg.type === 'deleteTarget') send(await deleteTarget(msg.id));
       else if (msg.type === 'checkTarget') send(await checkTarget(msg.id, true));
+      else if (msg.type === 'checkUpdate') { send(await checkUpdate(msg.force)); return; }   // no ticket work to kick
       else send({ ok: false });
     } catch (e) { send({ ok: false, error: String(e.message || e) }); }
     kick();
@@ -70,6 +80,36 @@ chrome.runtime.onMessage.addListener((msg, _sender, send) => {
   })();
   return true;
 });
+
+// ───────── New version on GitHub ─────────
+// "1.4.0" vs "1.3.9" → 1 / 0 / -1. Ignores a leading "v" and anything after the numbers (e.g. "-beta").
+function cmpVersion(a, b) {
+  const p = v => String(v).replace(/^v/i, '').split(/[^\d.]/)[0].split('.').map(n => parseInt(n, 10) || 0);
+  const x = p(a), y = p(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) ? 1 : -1;
+  }
+  return 0;
+}
+
+// github.com/<repo>/releases/latest redirects to …/releases/tag/<tag> when the user is signed in to GitHub
+// in Chrome and can see the repo. Otherwise GitHub answers 404 (or the sign-in page) and we stay quiet.
+async function checkUpdate(force) {
+  const current = chrome.runtime.getManifest().version;
+  const { update } = await chrome.storage.local.get({ update: null });
+  let u = update;
+  if (force || !u || Date.now() - u.at > UPDATE_TTL) {
+    u = { at: Date.now(), latest: '', url: '', reason: '' };
+    try {
+      const r = await fetch(`${RELEASES}/latest`, { method: 'GET', credentials: 'include', redirect: 'follow', cache: 'no-store' });
+      const m = r.ok && new URL(r.url).pathname.match(/\/releases\/tag\/([^/]+)$/);
+      if (m) { u.latest = decodeURIComponent(m[1]); u.url = r.url; }
+      else u.reason = r.status === 404 || /\/login/.test(r.url) ? 'no-access' : r.ok ? 'no-release' : 'http-' + r.status;
+    } catch (e) { u.reason = 'offline'; }
+    await chrome.storage.local.set({ update: u });
+  }
+  return { ...u, current, available: !!u.latest && cmpVersion(u.latest, current) > 0 };
+}
 
 // ───────── Targets (sheet + its KM Tools web app) ─────────
 async function saveTarget(t, makeActive) {
