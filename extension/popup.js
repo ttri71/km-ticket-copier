@@ -42,6 +42,7 @@ async function init() {
       (a && a.check && a.check.version ? ' · KM Tools v' + a.check.version : '');
   } catch (_) {}
   send({ type: 'seen' });
+  checkUpdate();   // runs on its own; never holds up the popup
   const st = await state();
   draft = st.draft || { ticketText: '', form: null };
   $('input').value = draft.ticketText || '';
@@ -51,6 +52,22 @@ async function init() {
   const busy = st.tickets.some(t => ACTIVE.includes(t.status) || t.status === 'needs_decision');
   // Reopen on the step you left, so you can carry on where you were.
   show(st.view || (!ready ? 'target' : busy ? 'results' : 'tickets'));
+}
+
+// ───────── New version banner ─────────
+// The background worker reads the latest GitHub release (at most every 30 min). Shown only when it is newer
+// than this extension and the user hasn't hidden that exact version.
+async function checkUpdate() {
+  try {
+    const u = await send({ type: 'checkUpdate' });
+    if (!u || !u.available) return;
+    const { updateHidden } = await chrome.storage.local.get({ updateHidden: '' });
+    if (updateHidden === u.latest) return;
+    $('updateText').textContent = `New version ${u.latest} is available (you have v${u.current}).`;
+    $('updateLink').href = u.url;
+    $('updateX').onclick = () => { chrome.storage.local.set({ updateHidden: u.latest }); $('updateBar').hidden = true; };
+    $('updateBar').hidden = false;
+  } catch (_) { /* the update notice is optional */ }
 }
 
 // ───────── ① Target sheet ─────────

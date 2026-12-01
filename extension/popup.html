@@ -10,6 +10,14 @@
     <h1>KM Ticket Copier <span id="ver" class="ver"></span></h1>
   </header>
 
+  <!-- New version on GitHub (filled by popup.js) -->
+  <div id="updateBar" class="update" hidden>
+    <span id="updateText"></span>
+    <a id="updateLink" href="#" target="_blank">Download</a>
+    <button id="updateX" class="x" title="Hide until the next version">×</button>
+    <div class="update-how">Unzip over your extension folder, then click ↻ on KM Ticket Copier in <b>chrome://extensions</b>.</div>
+  </div>
+
   <nav id="steps">
     <button data-v="target"><b>①</b> Target sheet <i id="s1"></i></button>
     <button data-v="tickets"><b>②</b> Tickets <i id="s2"></i></button>
