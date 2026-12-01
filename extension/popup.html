@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img id="logo" src="icons/idle32.png" alt="">
+    <h1>KM Ticket Copier <span id="ver" class="ver"></span></h1>
+  </header>
+
+  <nav id="steps">
+    <button data-v="target"><b>①</b> Target sheet <i id="s1"></i></button>
+    <button data-v="tickets"><b>②</b> Tickets <i id="s2"></i></button>
+    <button data-v="results"><b>③</b> Run &amp; results <i id="s3"></i></button>
+  </nav>
+
+  <!-- ① TARGET SHEET -->
+  <section id="v-target" class="view">
+    <h2>Which sheet should the data go to?</h2>
+    <div class="row">
+      <select id="targetSel"></select>
+      <button id="newTarget" class="ghost small">+ New</button>
+    </div>
+    <label>Name
+      <input id="tName" placeholder="e.g. My data sheet">
+    </label>
+    <label>Target sheet link
+      <input id="tSheet" placeholder="https://docs.google.com/spreadsheets/d/…/edit">
+    </label>
+    <label>KM Tools web app URL <span class="muted">(from this sheet's Apps Script → Deploy)</span>
+      <input id="tApp" placeholder="https://script.google.com/…/s/…/exec">
+    </label>
+    <div class="row">
+      <button id="saveT">Save &amp; check setup</button>
+      <button id="checkT" class="ghost">Check again</button>
+      <button id="testT" class="ghost small" title="Opens the web app in a tab. It should show {&quot;ok&quot;:true,&quot;app&quot;:&quot;KM Tools&quot;,…}">Test link in a tab</button>
+      <button id="delT" class="ghost small danger">Delete</button>
+    </div>
+    <div id="checkBox" class="check" hidden></div>
+
+    <details id="guide">
+      <summary>How to set up KM Tools in a sheet</summary>
+      <ol>
+        <li>Open the target sheet → <b>Extensions → Apps Script</b>.</li>
+        <li><button id="copyGs" class="ghost small inline">Copy KM Tools script</button> → delete the old code, paste, <b>Save</b>.</li>
+        <li>Reload the sheet → click <b>KM Tools → Run copy jobs now</b> once (links the script to this sheet).</li>
+        <li>Apps Script → <b>Deploy → New deployment → Web app</b>: Execute as <b>Me</b>, access <b>Only myself</b> → Deploy → copy the URL.</li>
+        <li>Paste the URL above → <b>Save &amp; check setup</b>.</li>
+      </ol>
+      <p class="muted">Updating the script later: Deploy → Manage deployments → ✏️ → Version: <b>New version</b>.</p>
+      <p id="copyMsg" class="muted"></p>
+    </details>
+    <div class="next"><button id="toTickets">Next: add tickets →</button></div>
+  </section>
+
+  <!-- ② TICKETS -->
+  <section id="v-tickets" class="view" hidden>
+    <h2>Paste the ticket links</h2>
+    <p class="target-line">Copying into: <b id="tgtName">–</b> <span id="tgtState"></span></p>
+    <textarea id="input" rows="5" placeholder="https://globalworldwide.atlassian.net/browse/KM-63435, https://globalworldwide.atlassian.net/browse/KM-63439"></textarea>
+    <div class="fmt">
+      <b>Format:</b> one link per line, <u>or</u> separate links with a comma <code>,</code><br>
+      <span class="muted">Example (2 tickets):</span>
+      <code class="ex">https://globalworldwide.atlassian.net/browse/KM-63435,
+https://globalworldwide.atlassian.net/browse/KM-63439</code>
+      <span class="muted">Ticket keys alone also work: <code>KM-63435, KM-63439</code></span>
+    </div>
+    <div id="preview" class="preview"></div>
+    <div class="next"><button id="run" disabled>Run ▶</button></div>
+    <p id="addmsg" class="err"></p>
+  </section>
+
+  <!-- ③ RUN & RESULTS -->
+  <section id="v-results" class="view" hidden>
+    <div id="summary" class="summary"></div>
+    <div id="list"></div>
+    <div class="row">
+      <button id="more" class="ghost">+ Add more tickets</button>
+      <button id="clear" class="ghost small">Clear finished</button>
+    </div>
+  </section>
+
+  <p class="muted foot">✔ Safe to close this popup – the work keeps running in the background.<br>
+    Toolbar icon: <img src="icons/run16.png"> running · <img src="icons/done16.png"> done · <img src="icons/warn16.png"> needs your decision · <img src="icons/err16.png"> error</p>
+  <script src="popup.js"></script>
+</body>
+</html>
