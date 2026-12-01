@@ -396,10 +396,12 @@ async function finishNotice() {
     title: 'KM Ticket Copier', message: parts.join(' · ') || 'Finished', priority: 1 });
 }
 
-// Icon priority: running (blue spinner + count) > error (red ✕) > needs decision (orange ?) > done (green ✓) > idle (gray KM)
+// Icon priority: running (blue spinner) > error (red ✕) > needs decision (amber !) > done (green ✓) > idle (logo only).
+// The status badge is drawn into the icon's bottom-right corner, so no Chrome badge text is used: it would cover
+// the spinner. The running count is in the icon's tooltip and on the Results tab.
 function iconState(tickets, unseen) {
   const active = tickets.filter(t => ACTIVE.includes(t.status)).length;
-  if (active) return { state: 'run', badge: String(active), color: '#1a73e8', title: active + (tickets.some(t => t.status === 'cancelling') ? ' running / stopping' : ' running') };
+  if (active) return { state: 'run', badge: '', color: '#1a73e8', title: active + (tickets.some(t => t.status === 'cancelling') ? ' running / stopping' : ' running') };
   if (tickets.some(t => t.status === 'error')) return { state: 'err', badge: '', color: '#d93025', title: 'error – open to see why' };
   if (tickets.some(t => t.status === 'needs_decision')) return { state: 'warn', badge: '', color: '#f29900', title: 'needs your decision' };
   if (tickets.some(t => t.status === 'done')) return { state: 'done', badge: '', color: '#188038', title: unseen ? 'all done – open to see results' : 'all done' };

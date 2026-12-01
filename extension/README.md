@@ -1,4 +1,4 @@
-# KM Ticket Copier v1.4.5
+# KM Ticket Copier v1.5.0
 
 The popup has 3 steps: **① Target sheet → ② Tickets → ③ Run & results**. It uses no tokens or keys, only your existing Jira and Google logins in Chrome plus offline rule checks (flag, ID, sheet ID).
 
@@ -68,11 +68,11 @@ The footer always shows the result, e.g. **✓ Up to date (v1.4.1; latest releas
 
    | Icon | Meaning |
    |---|---|
-   | 🔵 spinning arrow (+ number) | Tickets still running |
-   | 🔴 ✕ | Something failed |
-   | 🟠 ? | A link needs your decision (open ③) |
-   | 🟢 ✓ | All done |
-   | ⚫ gray KM | Nothing in the list |
+   | Blue square with a spinning white ring | Tickets still running (hover for how many) |
+   | Red square with ✕ | Something failed |
+   | Amber square with ! | A link needs your decision (open Results) |
+   | Green square with ✓ | All done |
+   | KM Ticket Copier logo (violet tile, two white sheets) | Nothing in the list |
 
 5. While a ticket runs, its card shows the field being worked on (e.g. "Checking Loot Table Link (2) · 3 of 6") with a progress bar. It updates every 2 s.
 6. A notification appears when the batch finishes.
