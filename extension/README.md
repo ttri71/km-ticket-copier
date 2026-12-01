@@ -1,4 +1,4 @@
-# KM Ticket Copier v1.4.4
+# KM Ticket Copier v1.4.5
 
 The popup has 3 steps: **① Target sheet → ② Tickets → ③ Run & results**. It uses no tokens or keys, only your existing Jira and Google logins in Chrome plus offline rule checks (flag, ID, sheet ID).
 
@@ -35,9 +35,13 @@ The check runs again automatically before each batch (results are cached for 10 
 
 ## Install the extension
 
-1. Unzip, then open `chrome://extensions` and turn on **Developer mode**.
-2. Click **Load unpacked** and select the `km-ticket-copier` folder. Pin it from the 🧩 menu.
-3. When updating to a new version, unzip over the old folder, then click ↻ on the extension card.
+Download `km-ticket-copier.zip` from the latest [GitHub release](https://github.com/ttri71/km-ticket-copier/releases/latest). It extracts to `km-ticket-copier/` with an `extension/` folder, an `apps-script/` folder and a `README.md` covering both. In short:
+
+1. Open `chrome://extensions` and turn on **Developer mode**.
+2. Click **Load unpacked** and select the **`extension`** folder inside `km-ticket-copier`. Pin it from the 🧩 menu.
+3. To update, extract the new zip over the same `km-ticket-copier` folder, then click ↻ on the extension card.
+
+Coming from v1.4.4 or older: remove the old extension once, Load unpacked the new `extension` folder, and add your target sheets again.
 
 ### Required updates
 
