@@ -44,7 +44,7 @@ async function init() {
       (a && a.check && a.check.version ? ' · KM Tools v' + a.check.version : '');
   } catch (_) {}
   send({ type: 'seen' });
-  checkUpdate(false);   // runs on its own; never holds up the popup
+  checkUpdate(true);   // asks GitHub fresh every time the popup opens; runs on its own, never holds up the popup
   const st = await state();
   draft = st.draft || { ticketText: '', form: null };
   $('input').value = draft.ticketText || '';
@@ -57,7 +57,7 @@ async function init() {
 }
 
 // ───────── Forced update ─────────
-// The background worker reads the latest GitHub release (cached 30 min; "Check now" skips the cache).
+// The background worker reads the latest GitHub release every time the popup opens (and on "Check now").
 // When it is newer than this extension, the steps are replaced by the "Update required" screen and
 // the background refuses new tickets. If GitHub can't be checked, the footer says why and nothing is blocked.
 const UPD_MSG = {

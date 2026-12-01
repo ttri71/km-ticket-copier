@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "KM Ticket Copier",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "Add Jira tickets, check their sheet links, and copy the data into your KM data sheet via KM Tools.",
   "action": {
     "default_popup": "popup.html",

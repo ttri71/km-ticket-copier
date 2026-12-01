@@ -1,4 +1,4 @@
-# KM Ticket Copier v1.4.2
+# KM Ticket Copier v1.4.3
 
 The popup has 3 steps: **① Target sheet → ② Tickets → ③ Run & results**. It uses no tokens or keys, only your existing Jira and Google logins in Chrome plus offline rule checks (flag, ID, sheet ID).
 
@@ -41,7 +41,7 @@ The check runs again automatically before each batch (results are cached for 10 
 
 ### Required updates
 
-Each time you open the popup, the extension checks the repo's latest GitHub release (at most once every 30 minutes; **Check now** in the footer skips the wait). If it's newer than the installed version:
+Every time you open the popup, the extension checks the repo's latest GitHub release again (**Check now** in the footer checks again without reopening). If it's newer than the installed version:
 
 - The popup shows an **Update required** screen instead of the steps, with a **Download the new version** button and the install steps.
 - New tickets can't be added or retried until you install the new version. Tickets that already started (running or waiting for your decision) can still finish.
