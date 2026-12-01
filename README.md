@@ -4,7 +4,7 @@ Copies a Jira ticket's info, plus every Google Sheets range linked in its descri
 
 | Part | Folder | What it does |
 |---|---|---|
-| Chrome extension (v1.4.2) | `extension/` | Popup with 3 steps (① Target sheet → ② Tickets → ③ Run & results). Reads tickets from Jira (read-only), sends them to KM Tools, shows progress, questions and results. Keeps running in the background |
+| Chrome extension (v1.4.3) | `extension/` | Popup with 3 steps (① Target sheet → ② Tickets → ③ Run & results). Reads tickets from Jira (read-only), sends them to KM Tools, shows progress, questions and results. Keeps running in the background |
 | KM Tools Apps Script (v2.8) | `apps-script/km_tools.gs` | Lives in the target sheet, deployed as a web app. Checks links (flag/ID rules), reads source sheets (read-only) and builds the ticket tab |
 
 Setup and usage: see [`extension/README.md`](extension/README.md).

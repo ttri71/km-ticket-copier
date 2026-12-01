@@ -9,7 +9,7 @@ const WATCH_MIN = 0.5;   // watchdog: wakes the worker every 30 s if Chrome paus
 // New-version check: reads the repo's latest GitHub release page with the user's own GitHub login (private repo).
 const REPO = 'ttri71/km-ticket-copier';
 const RELEASES = `https://github.com/${REPO}/releases`;
-const UPDATE_TTL = 30 * 60 * 1000;   // popup opens check GitHub at most once every 30 min ("Check now" skips this)
+const UPDATE_TTL = 30 * 60 * 1000;   // reuse of the last answer for add / retry; every popup open checks GitHub fresh
 let spinFrame = 0, spinTimer = null;
 // Personal: script.google.com/macros/s/ID/exec · Company (Workspace): script.google.com/a/macros/DOMAIN/s/ID/exec
 const APP_URL_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[\w.-]+|macros(?:\/u\/\d+)?)\/s\/[\w-]+\/exec$/;
