@@ -33,6 +33,21 @@ function show(v) {
   if (v === 'tickets') { renderTargetLine(); $('input').focus(); }
 }
 document.querySelectorAll('#steps button').forEach(b => { b.onclick = () => show(b.dataset.v); });
+// ───────── Light / dark switch (header) ─────────
+// theme.js applies the saved choice before the popup is drawn; this button flips and saves it.
+function syncThemeBtn() {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const label = dark ? 'Switch to light mode' : 'Switch to dark mode';
+  $('themeT').title = label; $('themeT').setAttribute('aria-label', label); $('themeT').setAttribute('aria-pressed', String(dark));
+}
+$('themeT').onclick = () => {
+  const dark = document.documentElement.dataset.theme !== 'dark';
+  if (dark) document.documentElement.dataset.theme = 'dark'; else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem('kmTheme', dark ? 'dark' : 'light'); } catch (_) {}
+  syncThemeBtn();
+};
+syncThemeBtn();
+
 $('toTickets').onclick = () => show('tickets');
 $('more').onclick = () => show('tickets');
 
@@ -61,16 +76,16 @@ async function init() {
 // When it is newer than this extension, the steps are replaced by the "Update required" screen and
 // the background refuses new tickets. If GitHub can't be checked, the footer says why and nothing is blocked.
 const UPD_MSG = {
-  'no-access': "⚠️ Can't check for updates: sign in to github.com in this Chrome with an account that can see ttri71/km-ticket-copier.",
+  'no-access': "Can't check for updates. Sign in to github.com with access to the repo.",
   'no-release': 'No releases on GitHub yet.',
-  'offline': "⚠️ Can't reach GitHub to check for updates."
+  'offline': "Can't reach GitHub to check for updates."
 };
 async function checkUpdate(force) {
   const st = $('updStatus');
-  st.className = ''; st.textContent = 'Checking for updates…';
+  st.className = 'wait'; st.textContent = 'Checking for updates…'; st.title = '';
   let u;
   try { u = await send({ type: 'checkUpdate', force: !!force }); } catch (_) {}
-  if (!u || u.ok === false) { st.className = 'warn'; st.textContent = "⚠️ Couldn't check for updates."; return; }
+  if (!u || u.ok === false) { st.className = 'warn'; st.textContent = "Couldn't check for updates."; return; }
   const gated = !!u.available;
   document.body.classList.toggle('gated', gated);
   $('updateGate').hidden = !gated;
@@ -83,10 +98,11 @@ async function checkUpdate(force) {
     $('gateBusy').hidden = !busy;
     if (busy) show('results');
   }
-  st.className = gated || u.latest ? '' : 'warn';
+  st.className = gated ? 'warn' : u.latest ? 'ok' : 'warn';
   st.textContent = gated ? `Update to ${u.latest} required`
-    : u.latest ? `✓ Up to date (v${u.current}; latest release ${u.latest})`
-    : UPD_MSG[u.reason] || `⚠️ Can't check for updates (GitHub ${String(u.reason || '').replace('http-', 'error ')}).`;
+    : u.latest ? `Up to date · v${u.current}`
+    : UPD_MSG[u.reason] || `Can't check for updates (GitHub ${String(u.reason || '').replace('http-', 'error ')}).`;
+  st.title = u.latest ? `Installed v${u.current} · latest release on GitHub ${u.latest}` : st.textContent;   // details on hover
 }
 $('updNow').onclick = e => { e.preventDefault(); checkUpdate(true); };
 // Retry / Run again: the background refuses it while an update is required.
@@ -102,44 +118,65 @@ async function renderTargets(selectId) {
   sel.textContent = '';
   targets.forEach(t => {
     const o = document.createElement('option');
-    o.value = t.id; o.textContent = (t.id === active ? '★ ' : '') + t.name + (t.check ? (t.check.ok ? '  ✅' : '  ⚠️') : '');
+    o.value = t.id; o.textContent = t.name + (t.check ? (t.check.ok ? '  ·  Ready' : '  ·  Needs setup') : '');
     sel.appendChild(o);
   });
-  const nw = document.createElement('option'); nw.value = ''; nw.textContent = '+ New target sheet'; sel.appendChild(nw);
+  const nw = document.createElement('option'); nw.value = ''; nw.textContent = 'New target sheet…'; sel.appendChild(nw);
   editingId = selectId !== undefined ? selectId : (editingId && targets.some(t => t.id === editingId) ? editingId : active);
   sel.value = editingId || '';
   fillForm(targets.find(t => t.id === editingId));
   const a = targets.find(t => t.id === active);
-  $('s1').textContent = a && a.check && a.check.ok ? '✓' : '';
+  $('s1').className = a && a.check && a.check.ok ? 'done' : '';
   renderTargetLine();
 }
 
 async function renderTargetLine() {
   const { targets, active } = await state();
   const a = targets.find(t => t.id === active);
-  $('tgtName').textContent = a ? a.name : 'none – choose one in ①';
-  $('tgtState').textContent = a ? (a.check && a.check.ok ? '✅ ready' : '⚠️ not checked / not ready') : '';
+  $('tgtName').textContent = a ? a.name : 'no sheet yet (choose one in step 1)';
+  const ready = a && a.check && a.check.ok;
+  $('tgtState').className = a ? 'pill ' + (ready ? 'ok' : 'warn') : '';
+  $('tgtState').textContent = a ? (ready ? 'Ready' : 'Not ready') : '';
+  $('tgtState').title = a ? (ready ? 'Ready' : 'Not ready: check it in the Sheet tab') : '';
   updatePreview();
 }
 
+// A ready sheet shows as a compact card; New, Edit, a sheet that isn't ready, or unsaved typing show the form.
+let editing = false;
 function fillForm(t) {
   const d = draft.form && draft.form.id === (t ? t.id : '') ? draft.form : null;   // unsaved typing wins
   $('tName').value = d ? d.name : t ? t.name : '';
   $('tSheet').value = d ? d.sheetUrl : t ? t.sheetUrl : '';
   $('tApp').value = d ? d.appUrl : t ? t.appUrl : '';
+  const ready = !!(t && t.check && t.check.ok);
+  const form = !ready || editing || !!d;
+  $('tForm').hidden = !form;
+  $('tCard').hidden = form;
+  $('tNext').hidden = form;
+  $('cancelT').hidden = !(ready && form);   // back to the card without saving
   $('delT').hidden = !t;
+  if (ready) {
+    $('tcName').textContent = t.name;
+    $('tcSheet').href = t.sheetUrl || '#';
+    $('tcMsg').textContent = t.check.msg;
+    $('tcVer').textContent = t.check.version ? 'v' + t.check.version : '–';
+  }
   showCheck(t && t.check);
 }
 
 function showCheck(c, waiting) {
   const box = $('checkBox');
   if (waiting) { box.hidden = false; box.className = 'check wait'; box.textContent = 'Checking whether KM Tools is set up in this sheet…'; return; }
-  if (!c) { box.hidden = true; return; }
+  if (!c || c.ok) { box.hidden = true; return; }   // ready is shown by the card, so only problems get a box
   box.hidden = false;
   box.className = 'check ' + (c.ok ? 'ok' : 'bad');
-  box.textContent = (c.ok ? '✅ ' : '❌ ') + c.msg;
-  if (!c.ok) $('guide').open = true;
+  box.textContent = c.msg;
 }
+const showGuide = on => { $('guide').hidden = !on; $('tMain').hidden = on; };
+$('guideT').onclick = () => showGuide(true);
+$('guideBack').onclick = () => showGuide(false);
+$('editT').onclick = async () => { editing = true; const { targets } = await state(); fillForm(targets.find(t => t.id === editingId)); $('tName').focus(); };
+$('cancelT').onclick = async () => { editing = false; draft.form = null; saveDraft(); const { targets } = await state(); fillForm(targets.find(t => t.id === editingId)); };
 
 async function runCheck() {
   showCheck(null, true);
@@ -149,18 +186,19 @@ async function runCheck() {
 }
 
 $('targetSel').onchange = async e => {
-  editingId = e.target.value;
+  editingId = e.target.value; editing = false;
   const { targets } = await state();
   const t = targets.find(x => x.id === editingId);
   fillForm(t);
   if (t) await send({ type: 'saveTarget', makeActive: true, target: t }).then(() => renderTargets(editingId));
 };
-$('newTarget').onclick = () => { editingId = ''; $('targetSel').value = ''; fillForm(null); $('tName').focus(); };
+$('newTarget').onclick = () => { editingId = ''; editing = false; showGuide(false); $('targetSel').value = ''; fillForm(null); $('tName').focus(); };
 $('saveT').onclick = async () => {
   const r = await send({ type: 'saveTarget', makeActive: true,
     target: { id: editingId, name: $('tName').value, sheetUrl: $('tSheet').value, appUrl: $('tApp').value } });
   if (!r.ok) { showCheck({ ok: false, msg: r.error }); return; }
   draft.form = null; saveDraft();
+  editing = false;
   editingId = r.target.id;
   await renderTargets(editingId);
   await runCheck();
@@ -186,7 +224,7 @@ $('delT').onclick = async () => {
 $('copyGs').onclick = async () => {
   const code = await (await fetch(chrome.runtime.getURL('km_tools.gs'))).text();
   await navigator.clipboard.writeText(code);
-  $('copyMsg').textContent = '✅ KM Tools script copied – paste it into Apps Script.';
+  $('copyMsg').textContent = 'KM Tools script copied. Paste it into Apps Script.';
 };
 
 // ───────── ② Tickets ─────────
@@ -194,13 +232,16 @@ function updatePreview() {
   const { keys, bad } = parseTickets($('input').value);
   const p = $('preview');
   p.textContent = '';
-  if (keys.length) p.appendChild(Object.assign(document.createElement('div'), { className: 'ok',
-    textContent: `✅ Found ${keys.length} ticket${keys.length > 1 ? 's' : ''}: ${keys.join(', ')}` }));
-  if (bad.length) p.appendChild(Object.assign(document.createElement('div'), { className: 'bad',
-    textContent: `⚠️ Not a ticket link (skipped): ${bad.map(b => b.length > 40 ? b.slice(0, 40) + '…' : b).join('  ·  ')}` }));
-  if (!keys.length && !bad.length) p.appendChild(Object.assign(document.createElement('div'), { className: 'muted', textContent: 'Paste links above – I will show what I found here.' }));
+  // Found tickets as key chips; anything that isn't a ticket is listed as skipped.
+  if (keys.length) {
+    p.appendChild(el('span', 'count', `${keys.length} ticket${keys.length > 1 ? 's' : ''}`));
+    keys.slice(0, 12).forEach(k => p.appendChild(el('span', 'key-chip', k)));
+    if (keys.length > 12) p.appendChild(el('span', 'muted', `+${keys.length - 12} more`));
+  }
+  if (bad.length) p.appendChild(el('div', 'skip', `Skipped, not a ticket: ${bad.map(b => b.length > 40 ? b.slice(0, 40) + '…' : b).join(' · ')}`));
+  if (!keys.length && !bad.length) p.appendChild(el('span', 'muted', 'Tickets you paste will appear here.'));
   $('run').disabled = !keys.length;
-  $('run').textContent = keys.length ? `Run ${keys.length} ticket${keys.length > 1 ? 's' : ''} ▶` : 'Run ▶';
+  $('run').textContent = keys.length ? `Run ${keys.length} ticket${keys.length > 1 ? 's' : ''}` : 'Run';
 }
 $('input').oninput = () => { draft.ticketText = $('input').value; saveDraft(); updatePreview(); };
 $('run').onclick = async () => {
@@ -221,13 +262,20 @@ async function render() {
   const { tickets } = await state();
   const n = s => tickets.filter(t => s.includes(t.status)).length;
   const run = n(ACTIVE), done = n(['done']), ask = n(['needs_decision']), err = n(['error']);
-  $('s3').textContent = run ? `(${run})` : ask || err ? '!' : done ? '✓' : '';
+  $('s3').textContent = run ? String(run) : ask || err ? '!' : '';
+  $('s3').className = run ? 'badge' : ask || err ? 'badge alert' : done ? 'done' : '';
+  // Status counts with colored dots; an empty state when there is nothing yet.
   const sum = $('summary');
-  sum.className = 'summary ' + (run ? 'run' : err ? 'err' : ask ? 'warn' : done ? 'done' : '');
-  sum.textContent = !tickets.length ? 'Nothing yet – add tickets in step ②.'
-    : run ? `Working on ${run} ticket${run > 1 ? 's' : ''}… you can close this popup.`
-    : [done && `✅ ${done} done`, ask && `❓ ${ask} need your decision`, err && `❌ ${err} failed`].filter(Boolean).join('   ·   ');
-  if (run) sum.prepend(el('span', 'spin'));
+  sum.textContent = '';
+  sum.className = 'summary' + (tickets.length ? '' : ' empty');
+  if (!tickets.length) {
+    sum.append(el('b', '', 'No tickets yet'), el('span', '', 'Paste Jira links in the Tickets tab to start.'));
+  } else {
+    const cancelled = n(['cancelled']);
+    [['run', run, 'running'], ['warn', ask, ask > 1 ? 'need a decision' : 'needs a decision'], ['err', err, 'failed'], ['done', done, 'done'], ['off', cancelled, 'cancelled']]
+      .filter(([, k]) => k).forEach(([cls, k, word]) => { const s = el('span', 'stat s-' + cls); s.append(el('b', '', String(k)), ' ' + word); sum.appendChild(s); });
+    if (run) sum.appendChild(el('span', 'hint-text', 'Safe to close the popup. Work continues in the background.'));
+  }
   if (run || ask) {
     const all = el('button', 'cancel-all', 'Cancel all');
     all.title = 'Stop every waiting or running ticket';
@@ -258,7 +306,7 @@ function card(t) {
   }
   c.appendChild(top);
   if (t.summary) c.appendChild(el('div', 'sum', t.summary));
-  if (t.targetName) c.appendChild(el('div', 'tgt', '→ ' + t.targetName));
+  if (t.targetName) c.appendChild(el('div', 'tgt', t.targetName));
 
   if (CHIP[t.status] === 'run' && t.status !== 'cancelling' && t.progress && t.progress.text) {
     const p = t.progress, box = el('div', 'prog');
@@ -313,7 +361,7 @@ function card(t) {
   }
 
   if (t.status === 'done' && t.report) {
-    const a = el('a', '', `Open ${t.report.tab} ↗`); a.href = t.report.url; a.target = '_blank';
+    const a = el('a', '', `Open ${t.report.tab}`); a.href = t.report.url; a.target = '_blank';
     c.appendChild(a);
     const rows = (t.report.sections || []);
     if (rows.length) {

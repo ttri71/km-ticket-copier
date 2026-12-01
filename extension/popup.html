@@ -3,102 +3,154 @@
 <head>
   <meta charset="utf-8">
   <link rel="stylesheet" href="popup.css">
+  <script src="theme.js"></script>
 </head>
 <body>
-  <header>
-    <img id="logo" src="icons/idle32.png" alt="">
-    <h1>KM Ticket Copier <span id="ver" class="ver"></span></h1>
+  <header class="app-head">
+    <svg class="logo" viewBox="0 0 128 128" aria-hidden="true">
+      <rect width="128" height="128" rx="30" fill="#7c3aed"/>
+      <rect x="30" y="24" width="50" height="62" rx="10" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width="9"/>
+      <rect x="46" y="40" width="52" height="64" rx="10" fill="#fff"/>
+      <rect x="58" y="54" width="28" height="8" rx="4" fill="#7c3aed"/>
+      <rect x="58" y="68" width="28" height="8" rx="4" fill="#7c3aed"/>
+      <rect x="58" y="82" width="18" height="8" rx="4" fill="#7c3aed"/>
+    </svg>
+    <div class="app-title">
+      <h1>KM Ticket Copier</h1>
+      <span id="ver" class="ver"></span>
+    </div>
+    <button id="themeT" class="icon-btn" title="Switch to dark mode" aria-label="Switch to dark mode" aria-pressed="false"><span class="i i-theme"></span></button>
   </header>
 
   <!-- Forced update: shown instead of the steps while a newer GitHub release exists (filled by popup.js) -->
   <section id="updateGate" class="gate" hidden>
-    <h2>⬆️ Update required</h2>
+    <div class="gate-icon"><span class="i i-up"></span></div>
+    <h2>Update required</h2>
     <p id="updateText"></p>
-    <a id="updateLink" class="btn" href="#" target="_blank">Download the new version</a>
-    <ol>
+    <a id="updateLink" class="btn block" href="#" target="_blank"><span class="i i-download"></span>Download the new version</a>
+    <ol class="steps-list">
       <li>On the release page, download <b>km-ticket-copier.zip</b> under <b>Assets</b>.</li>
-      <li>Extract it over your <b>km-ticket-copier</b> folder (replace the files). It holds <b>extension</b> and <b>apps-script</b>.</li>
+      <li>Extract it over your <b>km-ticket-copier</b> folder, replacing the files.</li>
       <li>Open <b>chrome://extensions</b> and click ↻ on <b>KM Ticket Copier</b>.</li>
     </ol>
-    <p class="muted">The <b>README.md</b> in the zip explains both parts. Update KM Tools only if the release notes say so.</p>
-    <p id="gateBusy" class="muted" hidden>Tickets that already started can still finish below. New tickets can't run until you update.</p>
+    <p class="fine">The README in the zip covers the extension and KM Tools. Update KM Tools only if the release notes say so.</p>
+    <p id="gateBusy" class="fine" hidden>Tickets that already started can finish below. New tickets can't run until you update.</p>
   </section>
 
-  <nav id="steps">
-    <button data-v="target"><b>①</b> Target sheet <i id="s1"></i></button>
-    <button data-v="tickets"><b>②</b> Tickets <i id="s2"></i></button>
-    <button data-v="results"><b>③</b> Run &amp; results <i id="s3"></i></button>
+  <nav id="steps" role="tablist">
+    <button data-v="target" role="tab"><span class="lbl">Sheet</span><i id="s1"></i></button>
+    <button data-v="tickets" role="tab"><span class="lbl">Tickets</span><i id="s2"></i></button>
+    <button data-v="results" role="tab"><span class="lbl">Results</span><i id="s3"></i></button>
   </nav>
 
-  <!-- ① TARGET SHEET -->
+  <!-- ① SHEET: a summary card once the sheet is ready; the form for new / edit / not ready.
+       Every state fits Chrome's 600 px popup height without scrolling. -->
   <section id="v-target" class="view">
-    <h2>Which sheet should the data go to?</h2>
-    <div class="row">
-      <select id="targetSel"></select>
-      <button id="newTarget" class="ghost small">+ New</button>
-    </div>
-    <label>Name
-      <input id="tName" placeholder="e.g. My data sheet">
-    </label>
-    <label>Target sheet link
-      <input id="tSheet" placeholder="https://docs.google.com/spreadsheets/d/…/edit">
-    </label>
-    <label>KM Tools web app URL <span class="muted">(from this sheet's Apps Script → Deploy)</span>
-      <input id="tApp" placeholder="https://script.google.com/…/s/…/exec">
-    </label>
-    <div class="row">
-      <button id="saveT">Save &amp; check setup</button>
-      <button id="checkT" class="ghost">Check again</button>
-      <button id="testT" class="ghost small" title="Opens the web app in a tab. It should show {&quot;ok&quot;:true,&quot;app&quot;:&quot;KM Tools&quot;,…}">Test link in a tab</button>
-      <button id="delT" class="ghost small danger">Delete</button>
-    </div>
-    <div id="checkBox" class="check" hidden></div>
+    <div id="tMain">
+      <div class="label-row">
+        <span class="eyebrow">Target sheet</span>
+        <button id="newTarget" class="text-btn"><span class="i i-plus"></span>New</button>
+      </div>
+      <div class="select-wrap"><select id="targetSel" aria-label="Target sheet"></select></div>
 
-    <details id="guide">
-      <summary>How to set up KM Tools in a sheet</summary>
-      <ol>
+      <!-- Ready: compact summary -->
+      <div id="tCard" class="tcard" hidden>
+        <div class="tcard-top">
+          <span class="tile"><span class="i i-sheet"></span></span>
+          <div class="tcard-title">
+            <b id="tcName"></b>
+            <a id="tcSheet" href="#" target="_blank" class="quiet-link">Open in Google Sheets<span class="i i-external"></span></a>
+          </div>
+          <span id="tcState" class="status ok">Connected</span>
+        </div>
+        <dl class="meta">
+          <div><dt>KM Tools</dt><dd id="tcVer" class="mono">–</dd></div>
+          <div><dt>Web app</dt><dd><button id="testT" class="text-btn" title="Opens the web app in a tab. It should show {&quot;ok&quot;:true,&quot;app&quot;:&quot;KM Tools&quot;,…}">Open<span class="i i-external"></span></button></dd></div>
+        </dl>
+        <p id="tcMsg" class="sr-only"></p>
+        <div class="btn-row">
+          <button id="checkT" class="secondary sm"><span class="i i-refresh"></span>Check again</button>
+          <button id="editT" class="secondary sm">Edit</button>
+        </div>
+      </div>
+
+      <!-- New / edit / not ready: the form -->
+      <div id="tForm">
+        <div class="field">
+          <label for="tName">Name</label>
+          <input id="tName" placeholder="e.g. My data sheet">
+        </div>
+        <div class="field">
+          <label for="tSheet">Sheet link</label>
+          <input id="tSheet" placeholder="https://docs.google.com/spreadsheets/d/…/edit">
+        </div>
+        <div class="field">
+          <label for="tApp">KM Tools web app URL</label>
+          <input id="tApp" placeholder="https://script.google.com/…/s/…/exec">
+          <p class="hint">Apps Script → Deploy → Web app. Ends with <code>/exec</code>.</p>
+        </div>
+        <div class="btn-row">
+          <button id="saveT">Save &amp; check</button>
+          <button id="cancelT" class="secondary">Cancel</button>
+          <span class="spacer"></span>
+          <button id="guideT" class="text-btn">Setup guide</button>
+          <button id="delT" class="text-btn danger">Delete</button>
+        </div>
+      </div>
+
+      <div id="checkBox" class="check" hidden></div>
+      <div id="tNext" class="cta"><button id="toTickets" class="block">Continue to tickets<span class="i i-next"></span></button></div>
+    </div>
+
+    <!-- Setup guide: its own screen -->
+    <div id="guide" hidden>
+      <button id="guideBack" class="text-btn back"><span class="i i-back"></span>Back</button>
+      <h2>Set up KM Tools in a sheet</h2>
+      <ol class="steps-list">
         <li>Open the target sheet → <b>Extensions → Apps Script</b>.</li>
-        <li><button id="copyGs" class="ghost small inline">Copy KM Tools script</button> → delete the old code, paste, <b>Save</b>.</li>
-        <li>Reload the sheet → click <b>KM Tools → Run copy jobs now</b> once (links the script to this sheet).</li>
-        <li>Apps Script → <b>Deploy → New deployment → Web app</b>: Execute as <b>Me</b>, access <b>Only myself</b> → Deploy → copy the URL.</li>
-        <li>Paste the URL above → <b>Save &amp; check setup</b>.</li>
+        <li><button id="copyGs" class="secondary sm inline"><span class="i i-copy"></span>Copy KM Tools script</button> then replace the old code with it and <b>Save</b>.</li>
+        <li>Reload the sheet, then click <b>KM Tools → Run copy jobs now</b> once to link the script.</li>
+        <li><b>Deploy → New deployment → Web app</b>. Execute as <b>Me</b>, access <b>Only myself</b>. Deploy and copy the URL.</li>
+        <li>Paste the URL into <b>KM Tools web app URL</b>, then <b>Save &amp; check</b>.</li>
       </ol>
-      <p class="muted">Updating the script later: Deploy → Manage deployments → ✏️ → Version: <b>New version</b>.</p>
-      <p id="copyMsg" class="muted"></p>
-    </details>
-    <div class="next"><button id="toTickets">Next: add tickets →</button></div>
+      <p class="fine">Updating later: Deploy → Manage deployments → Edit → Version: <b>New version</b>.</p>
+      <p id="copyMsg" class="fine"></p>
+    </div>
   </section>
 
   <!-- ② TICKETS -->
   <section id="v-tickets" class="view" hidden>
-    <h2>Paste the ticket links</h2>
-    <p class="target-line">Copying into: <b id="tgtName">–</b> <span id="tgtState"></span></p>
-    <textarea id="input" rows="5" placeholder="https://globalworldwide.atlassian.net/browse/KM-63435, https://globalworldwide.atlassian.net/browse/KM-63439"></textarea>
-    <div class="fmt">
-      <b>Format:</b> one link per line, <u>or</u> separate links with a comma <code>,</code><br>
-      <span class="muted">Example (2 tickets):</span>
-      <code class="ex">https://globalworldwide.atlassian.net/browse/KM-63435,
-https://globalworldwide.atlassian.net/browse/KM-63439</code>
-      <span class="muted">Ticket keys alone also work: <code>KM-63435, KM-63439</code></span>
+    <div class="label-row">
+      <span class="eyebrow">Jira tickets</span>
+      <span class="into"><span class="muted">Into</span> <b id="tgtName">–</b> <span id="tgtState"></span></span>
     </div>
+    <textarea id="input" rows="6" spellcheck="false" placeholder="Paste links or keys, one per line&#10;KM-63435&#10;https://globalworldwide.atlassian.net/browse/KM-63439"></textarea>
     <div id="preview" class="preview"></div>
-    <div class="next"><button id="run" disabled>Run ▶</button></div>
+    <details class="formats">
+      <summary>Accepted formats</summary>
+      <p>One per line, or separated by commas. Full links and bare keys both work:</p>
+      <code class="ex">https://globalworldwide.atlassian.net/browse/KM-63435
+KM-63439, KM-63440</code>
+    </details>
+    <div class="cta"><button id="run" class="block" disabled>Run</button></div>
     <p id="addmsg" class="err"></p>
   </section>
 
-  <!-- ③ RUN & RESULTS -->
+  <!-- ③ RESULTS -->
   <section id="v-results" class="view" hidden>
     <div id="summary" class="summary"></div>
     <div id="list"></div>
-    <div class="row">
-      <button id="more" class="ghost">+ Add more tickets</button>
-      <button id="clear" class="ghost small">Clear finished</button>
+    <div class="btn-row">
+      <button id="more" class="secondary sm"><span class="i i-plus"></span>Add tickets</button>
+      <span class="spacer"></span>
+      <button id="clear" class="text-btn">Clear finished</button>
     </div>
   </section>
 
-  <p class="muted foot">✔ Safe to close this popup – the work keeps running in the background.<br>
-    Toolbar icon: <img src="icons/run16.png"> running · <img src="icons/done16.png"> done · <img src="icons/warn16.png"> needs your decision · <img src="icons/err16.png"> error</p>
-  <p class="muted foot"><span id="updStatus">Checking for updates…</span> · <a id="updNow" href="#">Check now</a></p>
+  <footer class="foot">
+    <span id="updStatus">Checking for updates…</span>
+    <a id="updNow" href="#">Check now</a>
+  </footer>
   <script src="popup.js"></script>
 </body>
 </html>
