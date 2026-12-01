@@ -9,7 +9,7 @@ const WATCH_MIN = 0.5;   // watchdog: wakes the worker every 30 s if Chrome paus
 // New-version check: reads the repo's latest GitHub release page with the user's own GitHub login (private repo).
 const REPO = 'ttri71/km-ticket-copier';
 const RELEASES = `https://github.com/${REPO}/releases`;
-const UPDATE_TTL = 30 * 60 * 1000;   // popup opens check GitHub at most once every 30 min
+const UPDATE_TTL = 30 * 60 * 1000;   // popup opens check GitHub at most once every 30 min ("Check now" skips this)
 let spinFrame = 0, spinTimer = null;
 // Personal: script.google.com/macros/s/ID/exec · Company (Workspace): script.google.com/a/macros/DOMAIN/s/ID/exec
 const APP_URL_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[\w.-]+|macros(?:\/u\/\d+)?)\/s\/[\w-]+\/exec$/;
@@ -65,7 +65,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, send) => {
       else if (msg.type === 'decide') { await patch(msg.key, t => ({ ...t, status: 'decided', decisions: msg.decisions, buildId: newId() })); send({ ok: true }); }
       else if (msg.type === 'cancel') send(await cancelTicket(msg.key));
       else if (msg.type === 'cancelAll') { const { tickets } = await load(); for (const t of tickets) if (ACTIVE.includes(t.status) || t.status === 'needs_decision') await cancelTicket(t.key); send({ ok: true }); }
-      else if (msg.type === 'retry') { await patch(msg.key, t => ({ ...t, status: 'queued', error: '', requestId: newId() })); send({ ok: true }); }
+      else if (msg.type === 'retry') { const blocked = await updateBlock(); if (blocked) { send(blocked); return; }
+        await patch(msg.key, t => ({ ...t, status: 'queued', error: '', requestId: newId() })); send({ ok: true }); }
       else if (msg.type === 'remove') { const { tickets } = await load(); await saveTickets(tickets.filter(t => t.key !== msg.key || ACTIVE.includes(t.status))); send({ ok: true }); }
       else if (msg.type === 'clear') { const { tickets } = await load(); await saveTickets(tickets.filter(t => ACTIVE.includes(t.status) || t.status === 'needs_decision')); send({ ok: true }); }
       else if (msg.type === 'seen') { await chrome.storage.local.set({ unseen: false }); send({ ok: true }); }
@@ -93,7 +94,7 @@ function cmpVersion(a, b) {
 }
 
 // github.com/<repo>/releases/latest redirects to …/releases/tag/<tag> when the user is signed in to GitHub
-// in Chrome and can see the repo. Otherwise GitHub answers 404 (or the sign-in page) and we stay quiet.
+// in Chrome and can see the repo. Otherwise GitHub answers 404 (or the sign-in page); the popup shows why.
 async function checkUpdate(force) {
   const current = chrome.runtime.getManifest().version;
   const { update } = await chrome.storage.local.get({ update: null });
@@ -109,6 +110,14 @@ async function checkUpdate(force) {
     await chrome.storage.local.set({ update: u });
   }
   return { ...u, current, available: !!u.latest && cmpVersion(u.latest, current) > 0 };
+}
+
+// Forced update: while a newer release exists, no NEW ticket work may start (adding / retrying).
+// Tickets already running or waiting for a decision are allowed to finish.
+// If GitHub can't be reached or the user can't see the repo, we can't know, so nothing is blocked.
+async function updateBlock() {
+  const u = await checkUpdate(false);
+  return u.available ? { ok: false, update: true, error: `Update required: version ${u.latest} is out (you have v${u.current}). Download it from the popup, then try again.` } : null;
 }
 
 // ───────── Targets (sheet + its KM Tools web app) ─────────
@@ -175,6 +184,8 @@ function parseTickets(text) {
   return { keys, bad };
 }
 async function addTickets(text) {
+  const blocked = await updateBlock();
+  if (blocked) return blocked;
   const { tickets, targets, active } = await load();
   const target = targets.find(t => t.id === active);
   if (!target) return { ok: false, error: 'Choose a target sheet in step ① first.' };

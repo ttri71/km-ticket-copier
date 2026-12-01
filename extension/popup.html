@@ -10,13 +10,18 @@
     <h1>KM Ticket Copier <span id="ver" class="ver"></span></h1>
   </header>
 
-  <!-- New version on GitHub (filled by popup.js) -->
-  <div id="updateBar" class="update" hidden>
-    <span id="updateText"></span>
-    <a id="updateLink" href="#" target="_blank">Download</a>
-    <button id="updateX" class="x" title="Hide until the next version">×</button>
-    <div class="update-how">Unzip over your extension folder, then click ↻ on KM Ticket Copier in <b>chrome://extensions</b>.</div>
-  </div>
+  <!-- Forced update: shown instead of the steps while a newer GitHub release exists (filled by popup.js) -->
+  <section id="updateGate" class="gate" hidden>
+    <h2>⬆️ Update required</h2>
+    <p id="updateText"></p>
+    <a id="updateLink" class="btn" href="#" target="_blank">Download the new version</a>
+    <ol>
+      <li>On the release page, download the <b>.zip</b> under <b>Assets</b>.</li>
+      <li>Unzip it over your current extension folder (replace the files).</li>
+      <li>Open <b>chrome://extensions</b> and click ↻ on <b>KM Ticket Copier</b>.</li>
+    </ol>
+    <p id="gateBusy" class="muted" hidden>Tickets that already started can still finish below. New tickets can't run until you update.</p>
+  </section>
 
   <nav id="steps">
     <button data-v="target"><b>①</b> Target sheet <i id="s1"></i></button>
@@ -92,6 +97,7 @@ https://globalworldwide.atlassian.net/browse/KM-63439</code>
 
   <p class="muted foot">✔ Safe to close this popup – the work keeps running in the background.<br>
     Toolbar icon: <img src="icons/run16.png"> running · <img src="icons/done16.png"> done · <img src="icons/warn16.png"> needs your decision · <img src="icons/err16.png"> error</p>
+  <p class="muted foot"><span id="updStatus">Checking for updates…</span> · <a id="updNow" href="#">Check now</a></p>
   <script src="popup.js"></script>
 </body>
 </html>
