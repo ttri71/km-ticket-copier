@@ -1,4 +1,4 @@
-# KM Ticket Copier v1.4.0
+# KM Ticket Copier v1.4.1
 
 The popup has 3 steps: **① Target sheet → ② Tickets → ③ Run & results**. It uses no tokens or keys, only your existing Jira and Google logins in Chrome plus offline rule checks (flag, ID, sheet ID).
 
@@ -39,11 +39,16 @@ The check runs again automatically before each batch (results are cached for 10 
 2. Click **Load unpacked** and select the `km-ticket-copier` folder. Pin it from the 🧩 menu.
 3. When updating to a new version, unzip over the old folder, then click ↻ on the extension card.
 
-### New version notice
+### Required updates
 
-Each time you open the popup (at most once every 30 minutes), the extension checks the repo's latest GitHub release. If it's newer than the installed version, a blue bar at the top says **"New version … is available"**. **Download** opens the release page. Click **×** to hide the bar until the next version comes out.
+Each time you open the popup, the extension checks the repo's latest GitHub release (at most once every 30 minutes; **Check now** in the footer skips the wait). If it's newer than the installed version:
 
-- It uses your GitHub login in Chrome. The repo is private, so you only see the notice if you're signed in to github.com in this Chrome with an account that can see the repo. Otherwise nothing is shown and nothing breaks.
+- The popup shows an **Update required** screen instead of the steps, with a **Download the new version** button and the install steps.
+- New tickets can't be added or retried until you install the new version. Tickets that already started (running or waiting for your decision) can still finish.
+
+The footer always shows the result, e.g. **✓ Up to date (v1.4.1; latest release v1.4.1)**.
+
+- It uses your GitHub login in Chrome. The repo is private, so the check only works if you're signed in to github.com in this Chrome with an account that can see the repo. If it can't check (signed out, no access, offline), the footer says why and **nothing is blocked**.
 - It only reads `github.com/ttri71/km-ticket-copier/releases/latest`. No tokens are used.
 
 ## Using it

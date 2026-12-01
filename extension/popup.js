@@ -25,6 +25,8 @@ function parseTickets(text) {
 
 // ───────── Steps ─────────
 function show(v) {
+  const b = document.body.classList;
+  if (b.contains('gated') && b.contains('busy')) v = 'results';   // update required: only running tickets stay visible
   ['target', 'tickets', 'results'].forEach(n => { $('v-' + n).hidden = n !== v; });
   document.querySelectorAll('#steps button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   chrome.storage.local.set({ view: v });
@@ -42,7 +44,7 @@ async function init() {
       (a && a.check && a.check.version ? ' · KM Tools v' + a.check.version : '');
   } catch (_) {}
   send({ type: 'seen' });
-  checkUpdate();   // runs on its own; never holds up the popup
+  checkUpdate(false);   // runs on its own; never holds up the popup
   const st = await state();
   draft = st.draft || { ticketText: '', form: null };
   $('input').value = draft.ticketText || '';
@@ -54,20 +56,43 @@ async function init() {
   show(st.view || (!ready ? 'target' : busy ? 'results' : 'tickets'));
 }
 
-// ───────── New version banner ─────────
-// The background worker reads the latest GitHub release (at most every 30 min). Shown only when it is newer
-// than this extension and the user hasn't hidden that exact version.
-async function checkUpdate() {
-  try {
-    const u = await send({ type: 'checkUpdate' });
-    if (!u || !u.available) return;
-    const { updateHidden } = await chrome.storage.local.get({ updateHidden: '' });
-    if (updateHidden === u.latest) return;
-    $('updateText').textContent = `New version ${u.latest} is available (you have v${u.current}).`;
+// ───────── Forced update ─────────
+// The background worker reads the latest GitHub release (cached 30 min; "Check now" skips the cache).
+// When it is newer than this extension, the steps are replaced by the "Update required" screen and
+// the background refuses new tickets. If GitHub can't be checked, the footer says why and nothing is blocked.
+const UPD_MSG = {
+  'no-access': "⚠️ Can't check for updates: sign in to github.com in this Chrome with an account that can see ttri71/km-ticket-copier.",
+  'no-release': 'No releases on GitHub yet.',
+  'offline': "⚠️ Can't reach GitHub to check for updates."
+};
+async function checkUpdate(force) {
+  const st = $('updStatus');
+  st.className = ''; st.textContent = 'Checking for updates…';
+  let u;
+  try { u = await send({ type: 'checkUpdate', force: !!force }); } catch (_) {}
+  if (!u || u.ok === false) { st.className = 'warn'; st.textContent = "⚠️ Couldn't check for updates."; return; }
+  const gated = !!u.available;
+  document.body.classList.toggle('gated', gated);
+  $('updateGate').hidden = !gated;
+  if (gated) {
+    $('updateText').textContent = `Version ${u.latest} is out. You have v${u.current}. Please update before running new tickets.`;
     $('updateLink').href = u.url;
-    $('updateX').onclick = () => { chrome.storage.local.set({ updateHidden: u.latest }); $('updateBar').hidden = true; };
-    $('updateBar').hidden = false;
-  } catch (_) { /* the update notice is optional */ }
+    const { tickets } = await state();
+    const busy = tickets.some(t => ACTIVE.includes(t.status) || t.status === 'needs_decision');
+    document.body.classList.toggle('busy', busy);
+    $('gateBusy').hidden = !busy;
+    if (busy) show('results');
+  }
+  st.className = gated || u.latest ? '' : 'warn';
+  st.textContent = gated ? `Update to ${u.latest} required`
+    : u.latest ? `✓ Up to date (v${u.current}; latest release ${u.latest})`
+    : UPD_MSG[u.reason] || `⚠️ Can't check for updates (GitHub ${String(u.reason || '').replace('http-', 'error ')}).`;
+}
+$('updNow').onclick = e => { e.preventDefault(); checkUpdate(true); };
+// Retry / Run again: the background refuses it while an update is required.
+async function retry(key) {
+  const r = await send({ type: 'retry', key });
+  if (r && r.update) { alert(r.error); checkUpdate(false); }
 }
 
 // ───────── ① Target sheet ─────────
@@ -251,12 +276,12 @@ function card(t) {
   if (t.status === 'cancelling') c.appendChild(el('div', 'note-line', 'Asking KM Tools to stop and remove the unfinished tab…'));
   if (t.note) c.appendChild(el('div', 'note-line', t.note));
   if (t.status === 'cancelled') {
-    const b = el('button', 'ghost small', 'Run again'); b.onclick = () => send({ type: 'retry', key: t.key });
+    const b = el('button', 'ghost small', 'Run again'); b.onclick = () => retry(t.key);
     c.appendChild(b);
   }
   if (t.status === 'error') {
     c.appendChild(el('div', 'err', t.error));
-    const b = el('button', 'ghost small', 'Retry'); b.onclick = () => send({ type: 'retry', key: t.key });
+    const b = el('button', 'ghost small', 'Retry'); b.onclick = () => retry(t.key);
     c.appendChild(b);
   }
 
