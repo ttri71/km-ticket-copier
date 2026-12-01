@@ -1,4 +1,4 @@
-# KM Ticket Copier v1.4.3
+# KM Ticket Copier v1.4.4
 
 The popup has 3 steps: **① Target sheet → ② Tickets → ③ Run & results**. It uses no tokens or keys, only your existing Jira and Google logins in Chrome plus offline rule checks (flag, ID, sheet ID).
 

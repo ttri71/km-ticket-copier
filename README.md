@@ -4,7 +4,7 @@ Copies a Jira ticket's info, plus every Google Sheets range linked in its descri
 
 | Part | Folder | What it does |
 |---|---|---|
-| Chrome extension (v1.4.3) | `extension/` | Popup with 3 steps (① Target sheet → ② Tickets → ③ Run & results). Reads tickets from Jira (read-only), sends them to KM Tools, shows progress, questions and results. Keeps running in the background |
+| Chrome extension (v1.4.4) | `extension/` | Popup with 3 steps (① Target sheet → ② Tickets → ③ Run & results). Reads tickets from Jira (read-only), sends them to KM Tools, shows progress, questions and results. Keeps running in the background |
 | KM Tools Apps Script (v2.8) | `apps-script/km_tools.gs` | Lives in the target sheet, deployed as a web app. Checks links (flag/ID rules), reads source sheets (read-only) and builds the ticket tab |
 
 Setup and usage: see [`extension/README.md`](extension/README.md).
@@ -27,10 +27,22 @@ Setup and usage: see [`extension/README.md`](extension/README.md).
 
 When the latest GitHub release is newer than a user's installed `manifest.json` version, their popup switches to an **Update required** screen and refuses new tickets until they install it. Publish a release only once it's ready for everyone.
 
-1. Bump `"version"` in `extension/manifest.json` (e.g. `1.4.1`) and commit it to `main`.
-2. Zip the `extension` folder and create a release whose tag matches the version (with or without a `v`):
+Every release contains **both** the extension and the KM Tools Apps Script in one zip:
+
+```
+km-ticket-copier/                          ← the folder loaded in chrome://extensions
+km-ticket-copier/manifest.json, popup.js … ← extension
+km-ticket-copier/apps-script/km_tools.gs   ← KM Tools, to paste into the sheet's Apps Script
+```
+
+The extension files stay at the top level on purpose. Users unzip over their existing folder, and Chrome keeps the extension's saved sheets and tickets only while that folder stays the same.
+
+1. Bump `"version"` in `extension/manifest.json` (e.g. `1.4.5`). If KM Tools changed, also bump `VERSION` in `apps-script/km_tools.gs` and copy that file to `extension/km_tools.gs`.
+2. Merge to `main`.
+3. Run:
    ```bash
-   cd extension && zip -r ../km-ticket-copier-v1.4.1.zip . -x '.*' && cd ..
-   gh release create v1.4.1 km-ticket-copier-v1.4.1.zip --title "v1.4.1" --notes "What changed"
+   scripts/release.sh "What changed"
    ```
+   It builds from `origin/main` and refuses to run if the two `km_tools.gs` copies differ or the version was already released. The release notes list both versions.
+
 Drafts and pre-releases don't trigger it. Only the release marked **Latest** does.
