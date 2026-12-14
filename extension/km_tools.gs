@@ -1,15 +1,16 @@
 /**
- * KM Tools v3.0 (2026-12-14): works in any sheet; checks the extension's target sheet ID; no tokens
+ * KM Tools v3.1 (2026-12-14): works in any sheet; checks the extension's target sheet ID; no tokens
  *   2.9: text like "11-15" stays text (no more date serials); Design Doc rows also copy their
  *        Ancillary/Chase reward table, and a Design Doc link on the wrong event row is fixed by event name.
  *   3.0: title rows with no issue are pastel green (were gray); yellow still marks issues.
+ *   3.1: chase-reward tables copy formulas that use cells outside the table (other tabs, $E$6…) as their values.
  * 1) Builds ticket tabs from the hidden "_jobs" tab (used by Claude).
  * 2) Web app API for the "KM Ticket Copier" Chrome extension: checks ticket links
  *    (flag + ID, finds the right rows when a link is off) and builds the tab.
  * Source spreadsheets are only READ. Every write goes through guard_(), which blocks
  * any write outside THIS spreadsheet.
  */
-const VERSION = '3.0';
+const VERSION = '3.1';
 const JOBS = '_jobs';
 const GREEN = '#d9ead3';   // title rows with no issue (pastel green); 'gray' in jobs still means this
 const YELLOW = '#fff2b3';
@@ -135,6 +136,7 @@ function doJob_(sh, r, row, cache) {
   const file = r[7], gid = r[8], hRow = Number(r[9]), sRow = Number(r[10]), eRow = Number(r[11]);
   if (type === 'blank') return row + 1;
   const title = r[4] ? JSON.parse(r[4]) : [];
+  const titleRow = row, titleLen = title.length + (note ? 1 : 0);
   if (title.length) {
     const cells = note ? title.concat([note]) : title;
     ensureCols_(sh, Math.max(27, cells.length));
@@ -160,7 +162,14 @@ function doJob_(sh, r, row, cache) {
       sh.getRange(row, 1, 1, cols).setFontWeight('bold');
       row++;
     }
-    copyBlock_(src.getRange(sRow, c1, n, cols), sh.getRange(row, 1, n, cols));
+    // r[16] = 'local': a chase-reward table. Formulas that use cells outside the table (another tab such as
+    // Fund!B123, another file, or cells above/beside it such as $E$6) would show #REF! or wrong numbers in
+    // the data sheet, so they are copied as the value they display. Formulas inside the table stay live.
+    const conv = copyBlock_(src.getRange(sRow, c1, n, cols), sh.getRange(row, 1, n, cols), r[16] === 'local');
+    if (conv && titleLen) {
+      sh.getRange(titleRow, titleLen + 1).setValue('ℹ️ ' + conv + ' formula' + (conv > 1 ? 's' : '') +
+        ' used cells outside this table → copied as the value shown').setFontStyle('italic');
+    }
     row += n;
     sh.getRange(start, 1, row - start).shiftRowGroupDepth(1);
   } else if (type === 'table') {
@@ -181,10 +190,17 @@ function doJob_(sh, r, row, cache) {
 // Number formats are set BEFORE the values. Setting them afterwards made Sheets re-read text such as
 // a Level Range "11-15" as a date (stored as 46341, shown blank). Text that Sheets could misread as a
 // date or number gets the Plain-text format, so it is stored exactly as in the source.
-function copyBlock_(src, dst) {
+// localOnly (chase tables): formulas reaching outside the copied block are written as their current value.
+// Returns how many formulas were turned into values.
+function copyBlock_(src, dst, localOnly) {
   guard_(dst.getSheet());
   const vals = src.getValues();
-  const f = src.getFormulasR1C1();
+  let f = src.getFormulasR1C1(), conv = 0;
+  if (localOnly) {
+    const fa = src.getFormulas(), r1 = src.getRow(), c1 = src.getColumn();
+    const r2 = r1 + vals.length - 1, c2 = c1 + (vals[0] || []).length - 1;
+    f = f.map((row, i) => row.map((x, j) => (x && reachesOutside_(fa[i][j], r1, c1, r2, c2)) ? (conv++, '') : x));
+  }
   const fmts = src.getNumberFormats().map((row, i) => row.map((fm, j) => (!f[i][j] && misreadable_(vals[i][j])) ? '@' : fm));
   dst.setNumberFormats(fmts);
   dst.setValues(vals.map((row, i) => row.map((v, j) => (f[i][j] ? '' : fmts[i][j] === '@' ? v : textSafe_(v)))));
@@ -201,6 +217,7 @@ function copyBlock_(src, dst) {
   dst.setFontStyles(src.getFontStyles());
   dst.setHorizontalAlignments(src.getHorizontalAlignments());
   dst.setWrapStrategies(src.getWrapStrategies());
+  return conv;
 }
 
 // ───────────────────────── Web app API (Chrome extension) ─────────────────────────
@@ -260,7 +277,7 @@ function build_(plan, decisions) {
   const add = (type, title, color, note, src, data) => {
     jobs.push([plan.key, plan.key, ++seq, type, title ? JSON.stringify(title) : '', color || '', note || '',
       src ? src.file : '', src ? src.gid : '', src ? src.header : '', src ? src.start : '', src ? src.end : '',
-      data ? JSON.stringify(data) : '', '', src && src.c1 ? src.c1 : '', src && src.c2 ? src.c2 : '']);
+      data ? JSON.stringify(data) : '', '', src && src.c1 ? src.c1 : '', src && src.c2 ? src.c2 : '', src && src.local ? 'local' : '']);
   };
   // Chase-reward tables linked from a Design Doc row: copied right after it, only the linked range.
   const addChase = list => (list || []).forEach(c => {
@@ -270,7 +287,7 @@ function build_(plan, decisions) {
       return;
     }
     add('blank');
-    add('copy', [c.label, c.where], 'gray', c.note || '', c.src);
+    add('copy', [c.label, c.where], 'gray', c.note || '', Object.assign({ local: true }, c.src));
     report.push({ label: c.label, result: 'copied', rows: c.src.start + '–' + c.src.end, color: 'gray', note: c.note || '' });
   });
   const report = [];
@@ -751,6 +768,33 @@ function uniq_(a) { return a.filter((x, i) => a.indexOf(x) === i); }
 // ───────────────────────── Helpers ─────────────────────────
 function textSafe_(v) {
   return (typeof v === 'string' && v.trim() !== '' && /^[\d\s\-\/.:,+]+$/.test(v)) ? "'" + v : v;
+}
+// Does an A1 formula use anything outside rows r1–r2 / columns c1–c2 of its own tab?
+// Yes for: another tab or file (Fund!B123, 'My tab'!A1), IMPORTRANGE / INDIRECT / OFFSET / IMPORT…,
+// named ranges, whole columns or rows (A:A, 3:3), and any cell or range outside the block ($E$6, $C$85).
+function reachesOutside_(fa, r1, c1, r2, c2) {
+  let s = String(fa || '').replace(/"([^"]|"")*"/g, '""');          // ignore text inside quotes
+  if (/!/.test(s) || /\b(IMPORTRANGE|INDIRECT|OFFSET|IMPORTDATA|IMPORTXML|IMPORTHTML|IMPORTFEED|GETPIVOTDATA)\s*\(/i.test(s)) return true;
+  if (/(^|[^A-Z0-9_$.])\$?[A-Z]{1,3}:\$?[A-Z]{1,3}(?![A-Z0-9_(])/i.test(s) || /(^|[^A-Z0-9_$.:])\$?\d+:\$?\d+(?![\d.])/.test(s)) return true;
+  const inside = (col, r) => r >= r1 && r <= r2 && col >= c1 && col <= c2;
+  const REF = /(^|[^A-Z0-9_.])(\$?([A-Z]{1,3})\$?(\d+))(?::\$?([A-Z]{1,3})\$?(\d+))?(?![A-Z0-9_(])/gi;
+  let out = false;
+  const cleaned = s.replace(REF, (all, pre, _a, ca, ra, cb, rb) => {
+    if (!inside(colNum_(ca), Number(ra)) || (cb && !inside(colNum_(cb), Number(rb)))) out = true;
+    return pre + ' ';
+  });
+  if (out) return true;
+  // Any whole word left that isn't a function call (followed by "(") or TRUE/FALSE is a named range: outside.
+  const W = /[A-Z_][A-Z0-9_.]*/gi;
+  let w;
+  while ((w = W.exec(cleaned))) {
+    const prev = cleaned.charAt(w.index - 1);
+    if (prev && /[A-Z0-9_.]/i.test(prev)) continue;             // part of a number like 1E5
+    if (/^\s*\(/.test(cleaned.slice(w.index + w[0].length))) continue;   // function name
+    if (/^(TRUE|FALSE)$/i.test(w[0])) continue;
+    return true;
+  }
+  return false;
 }
 // Text Sheets would turn into a number, date, boolean or formula if written as-is:
 // "11-15", "1/2", "007", "1,5", "50%", "$5", "1e5", "TRUE", "=x"…
