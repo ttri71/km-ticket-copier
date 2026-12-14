@@ -33,17 +33,21 @@ function show(v) {
   if (v === 'tickets') { renderTargetLine(); $('input').focus(); }
 }
 document.querySelectorAll('#steps button').forEach(b => { b.onclick = () => show(b.dataset.v); });
-// ───────── Light / dark switch (header) ─────────
-// theme.js applies the saved choice before the popup is drawn; this button flips and saves it.
+// ───────── Theme switch (header): White ☀️ → Blue ☁️ → Dark 🌙 ─────────
+// theme.js applies the saved choice before the popup is drawn; this button cycles and saves it.
+// The button shows the current theme's icon; its tooltip names the next one.
+const THEMES = ['white', 'blue', 'dark'];
+const THEME_NAME = { white: 'White', blue: 'Blue', dark: 'Dark' };
+const curTheme = () => document.documentElement.dataset.theme || 'blue';
 function syncThemeBtn() {
-  const dark = document.documentElement.dataset.theme === 'dark';
-  const label = dark ? 'Switch to light mode' : 'Switch to dark mode';
-  $('themeT').title = label; $('themeT').setAttribute('aria-label', label); $('themeT').setAttribute('aria-pressed', String(dark));
+  const cur = curTheme(), next = THEMES[(THEMES.indexOf(cur) + 1) % THEMES.length];
+  const label = 'Theme: ' + THEME_NAME[cur] + ' (click for ' + THEME_NAME[next] + ')';
+  $('themeT').title = label; $('themeT').setAttribute('aria-label', label);
 }
 $('themeT').onclick = () => {
-  const dark = document.documentElement.dataset.theme !== 'dark';
-  if (dark) document.documentElement.dataset.theme = 'dark'; else delete document.documentElement.dataset.theme;
-  try { localStorage.setItem('kmTheme', dark ? 'dark' : 'light'); } catch (_) {}
+  const next = THEMES[(THEMES.indexOf(curTheme()) + 1) % THEMES.length];
+  if (next === 'blue') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('kmTheme', next); } catch (_) {}
   syncThemeBtn();
 };
 syncThemeBtn();
@@ -86,7 +90,7 @@ async function checkUpdate(force) {
   let u;
   try { u = await send({ type: 'checkUpdate', force: !!force }); } catch (_) {}
   if (!u || u.ok === false) { st.className = 'warn'; st.textContent = "Couldn't check for updates."; return; }
-  const gated = !!u.available;
+  const gated = !!u.required;
   document.body.classList.toggle('gated', gated);
   $('updateGate').hidden = !gated;
   if (gated) {
@@ -98,8 +102,17 @@ async function checkUpdate(force) {
     $('gateBusy').hidden = !busy;
     if (busy) show('results');
   }
-  st.className = gated ? 'warn' : u.latest ? 'ok' : 'warn';
+  $('skipT').onclick = async () => {
+    if (!confirm(`Skip ${u.latest}?\n\nYou can keep using v${u.current}. The update screen comes back only when a newer version than ${u.latest} is released. You can still update from the footer at any time.`)) return;
+    await chrome.storage.local.set({ updateSkipped: u.latest });
+    document.body.classList.remove('busy');
+    checkUpdate(false);
+  };
+  $('updGet').hidden = !u.skipped;
+  $('updGet').href = u.url || '#';
+  st.className = gated || u.skipped ? 'warn' : u.latest ? 'ok' : 'warn';
   st.textContent = gated ? `Update to ${u.latest} required`
+    : u.skipped ? `${u.latest} skipped · on v${u.current}`
     : u.latest ? `Up to date · v${u.current}`
     : UPD_MSG[u.reason] || `Can't check for updates (GitHub ${String(u.reason || '').replace('http-', 'error ')}).`;
   st.title = u.latest ? `Installed v${u.current} · latest release on GitHub ${u.latest}` : st.textContent;   // details on hover

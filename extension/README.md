@@ -1,4 +1,4 @@
-# KM Ticket Copier v1.5.1
+# KM Ticket Copier v1.5.2
 
 The popup has 3 steps: **① Target sheet → ② Tickets → ③ Run & results**. It uses no tokens or keys, only your existing Jira and Google logins in Chrome plus offline rule checks (flag, ID, sheet ID).
 
@@ -19,7 +19,7 @@ This extension copies Jira ticket data into **any** Google Sheet that has KM Too
 
 | Result | Meaning |
 |---|---|
-| ✅ KM Tools v2.9 is set up in "…" | Ready to go |
+| ✅ KM Tools v3.0 is set up in "…" | Ready to go |
 | ❌ not connected yet | No web app URL yet. Do steps 3–4 above |
 | ❌ refused the request | Not deployed, or not signed in to Google in this Chrome. Open the URL once in a tab |
 | ❌ too old | The sheet has an older KM Tools. Paste the new script, then Deploy → Manage deployments → ✏️ → **New version** |

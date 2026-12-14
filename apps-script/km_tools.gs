@@ -1,16 +1,17 @@
 /**
- * KM Tools v2.9 (2026-12-14): works in any sheet; checks the extension's target sheet ID; no tokens
+ * KM Tools v3.0 (2026-12-14): works in any sheet; checks the extension's target sheet ID; no tokens
  *   2.9: text like "11-15" stays text (no more date serials); Design Doc rows also copy their
  *        Ancillary/Chase reward table, and a Design Doc link on the wrong event row is fixed by event name.
+ *   3.0: title rows with no issue are pastel green (were gray); yellow still marks issues.
  * 1) Builds ticket tabs from the hidden "_jobs" tab (used by Claude).
  * 2) Web app API for the "KM Ticket Copier" Chrome extension: checks ticket links
  *    (flag + ID, finds the right rows when a link is off) and builds the tab.
  * Source spreadsheets are only READ. Every write goes through guard_(), which blocks
  * any write outside THIS spreadsheet.
  */
-const VERSION = '2.9';
+const VERSION = '3.0';
 const JOBS = '_jobs';
-const GRAY = '#d9d9d9';
+const GREEN = '#d9ead3';   // title rows with no issue (pastel green); 'gray' in jobs still means this
 const YELLOW = '#fff2b3';
 const HEAD = ['Ticket', 'Tab', 'Seq', 'Type', 'Title', 'Color', 'Note', 'SrcFile', 'SrcGid',
               'HeaderRow', 'StartRow', 'EndRow', 'Data', 'Status'];
@@ -139,7 +140,7 @@ function doJob_(sh, r, row, cache) {
     ensureCols_(sh, Math.max(27, cells.length));
     sh.getRange(row, 1, 1, cells.length).setValues([cells.map(textSafe_)]);
     const t = sh.getRange(row, 1, 1, Math.max(27, cells.length));
-    if (color) t.setBackground(color === 'yellow' ? YELLOW : GRAY);
+    if (color) t.setBackground(color === 'yellow' ? YELLOW : GREEN);
     t.setFontWeight('bold');
     if (note) sh.getRange(row, cells.length).setFontStyle('italic');
     row++;

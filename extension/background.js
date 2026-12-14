@@ -4,7 +4,7 @@ const ACTIVE = ['queued', 'reading', 'checking', 'building', 'decided', 'cancell
 const jiraAbort = {};   // ticket key → AbortController for its Jira read
 const STUCK_MS = 8 * 60 * 1000;
 const VERIFY_TTL = 10 * 60 * 1000;
-const MIN_VERSION = 2.9;   // 2.9: "11-15" stays text, chase-reward tables
+const MIN_VERSION = '2.9';   // 2.9: "11-15" stays text, chase-reward tables (compared as a version: 2.10 > 2.9)
 const WATCH_MIN = 0.5;   // watchdog: wakes the worker every 30 s if Chrome paused it
 // New-version check: reads the repo's latest GitHub release page with the user's own GitHub login (private repo).
 const REPO = 'ttri71/km-ticket-copier';
@@ -109,15 +109,21 @@ async function checkUpdate(force) {
     } catch (e) { u.reason = 'offline'; }
     await chrome.storage.local.set({ update: u });
   }
-  return { ...u, current, available: !!u.latest && cmpVersion(u.latest, current) > 0 };
+  const available = !!u.latest && cmpVersion(u.latest, current) > 0;
+  // "Skip this version" on the Update required screen: that exact release no longer blocks anything.
+  // A newer release is a different version, so it is required again.
+  const { updateSkipped } = await chrome.storage.local.get({ updateSkipped: '' });
+  const skipped = available && updateSkipped === u.latest;
+  return { ...u, current, available, skipped, required: available && !skipped };
 }
 
 // Forced update: while a newer release exists, no NEW ticket work may start (adding / retrying).
 // Tickets already running or waiting for a decision are allowed to finish.
 // If GitHub can't be reached or the user can't see the repo, we can't know, so nothing is blocked.
+// A version the user chose to skip (e.g. the new release has a bug) does not block either.
 async function updateBlock() {
   const u = await checkUpdate(false);
-  return u.available ? { ok: false, update: true, error: `Update required: version ${u.latest} is out (you have v${u.current}). Download it from the popup, then try again.` } : null;
+  return u.required ? { ok: false, update: true, error: `Update required: version ${u.latest} is out (you have v${u.current}). Download it from the popup, then try again.` } : null;
 }
 
 // ───────── Targets (sheet + its KM Tools web app) ─────────
@@ -151,7 +157,7 @@ async function checkTarget(id, force) {
   const { targets } = await load();
   const t = targets.find(x => x.id === id);
   if (!t) return { ok: false, msg: 'Target not found' };
-  if (!force && t.check && t.check.ok && Date.now() - t.check.at < VERIFY_TTL && parseFloat(t.check.version) >= MIN_VERSION) return t.check;
+  if (!force && t.check && t.check.ok && Date.now() - t.check.at < VERIFY_TTL && cmpVersion(t.check.version || '0', MIN_VERSION) >= 0) return t.check;
   let res;
   if (!t.sheetId) res = { ok: false, step: 'sheet', msg: 'Add the sheet link first.' };
   else if (!t.appUrl) res = { ok: false, step: 'deploy', msg: 'KM Tools is not connected yet: install the script in this sheet, deploy it as a web app, and paste the URL.' };
@@ -161,7 +167,7 @@ async function checkTarget(id, force) {
       if (r && r.status === 'error') res = { ok: false, step: /Wrong sheet/.test(r.error) ? 'wrong' : 'deploy', msg: r.error };
       else if (!r || (r.app !== 'KM Tools' && !r.version)) res = { ok: false, step: 'deploy', msg: 'That URL is not a KM Tools web app.' };
       else if (r.sheetId && r.sheetId !== t.sheetId) res = { ok: false, step: 'wrong', msg: `This web app belongs to another sheet ("${r.sheet}"). Deploy KM Tools from the target sheet itself.` };
-      else if (!r.sheetId || parseFloat(r.version) < MIN_VERSION) res = { ok: false, step: 'update', msg: `KM Tools v${r.version || '?'} in "${r.sheet}" is too old: paste the new km_tools.gs, then Deploy → Manage deployments → New version.` };
+      else if (!r.sheetId || cmpVersion(r.version || '0', MIN_VERSION) < 0) res = { ok: false, step: 'update', msg: `KM Tools v${r.version || '?'} in "${r.sheet}" is too old: paste the new km_tools.gs, then Deploy → Manage deployments → New version.` };
       else res = { ok: true, step: 'ok', msg: `KM Tools v${r.version} is set up in "${r.sheet}"`, sheet: r.sheet, version: r.version };
     } catch (e) { res = { ok: false, step: 'deploy', msg: String(e.message || e) }; }
   }
