@@ -2,6 +2,28 @@
 
 Copies a Jira ticket's info, plus every Google Sheets range linked in its description, into your own data sheet. Each ticket gets a new first tab with grouped sections, and every link is checked against the ticket's flag and ID.
 
+## How it looks
+
+<table>
+  <tr>
+    <th>① Target sheet</th>
+    <th>② Tickets</th>
+    <th>③ Run &amp; results</th>
+  </tr>
+  <tr valign="top">
+    <td><img src="docs/images/1-sheet.png" width="260" alt="Sheet step: target sheet connected, KM Tools v3.2"></td>
+    <td><img src="docs/images/2-tickets.png" width="260" alt="Tickets step: paste Jira links or keys, invalid lines are skipped"></td>
+    <td><img src="docs/images/3-results.png" width="260" alt="Results step: running, needs a decision, failed and done tickets"></td>
+  </tr>
+  <tr valign="top">
+    <td>Pick the sheet the ticket tabs go into. The card shows whether KM Tools is set up and which version it runs.</td>
+    <td>Paste Jira links or keys. Anything that isn't a ticket is skipped and listed.</td>
+    <td>Each ticket shows its progress, asks you when a link doesn't match the ticket, and lists every copied section when done.</td>
+  </tr>
+</table>
+
+<sub>Screenshots use demo data.</sub>
+
 | Part | Folder | What it does |
 |---|---|---|
 | Chrome extension (v1.5.5) | `extension/` | Popup with 3 steps (① Target sheet → ② Tickets → ③ Run & results). Reads tickets from Jira (read-only), sends them to KM Tools, shows progress, questions and results. Keeps running in the background |
