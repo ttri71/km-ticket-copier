@@ -196,7 +196,7 @@ async function addTickets(text) {
   const target = targets.find(t => t.id === active);
   if (!target) return { ok: false, error: 'Choose a target sheet in step ① first.' };
   const { keys, bad } = parseTickets(text);
-  if (!keys.length) return { ok: false, error: 'No ticket links found. Example: https://globalworldwide.atlassian.net/browse/KM-63435' };
+  if (!keys.length) return { ok: false, error: 'No ticket links found. Example: https://your-site.atlassian.net/browse/KM-12345' };
   const added = [];
   keys.forEach(key => {
     if (tickets.some(t => t.key === key && (ACTIVE.includes(t.status) || t.status === 'needs_decision'))) return;

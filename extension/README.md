@@ -59,9 +59,9 @@ The footer always shows the result, e.g. **✓ Up to date (v1.4.1; latest releas
 
 1. In **② Tickets**, paste the links. Put **one link per line, or separate them with a comma**:
    ```
-   https://globalworldwide.atlassian.net/browse/KM-63435, https://globalworldwide.atlassian.net/browse/KM-63439
+   https://your-site.atlassian.net/browse/KM-12345, https://your-site.atlassian.net/browse/KM-12346
    ```
-   Keys alone work too (`KM-63435, KM-63439`). The popup shows "Found 2 tickets: …" and flags anything that isn't a ticket link.
+   Keys alone work too (`KM-12345, KM-12346`). The popup shows "Found 2 tickets: …" and flags anything that isn't a ticket link.
 2. Click **Run**. The popup jumps to **③ Run & results**.
 3. You can close the popup. The work runs in Chrome's background worker. A 30-second watchdog wakes it again if Chrome pauses it, and stuck steps resume on their own (a repeat request ID stops a ticket from being copied twice).
 4. The toolbar icon shows the most urgent state:
