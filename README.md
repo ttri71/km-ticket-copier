@@ -13,12 +13,12 @@ Copies a Jira ticket's info, plus every Google Sheets range linked in its descri
   <tr valign="top">
     <td><img src="docs/images/1-sheet.png" width="260" alt="Sheet step: target sheet connected, KM Tools v3.2"></td>
     <td><img src="docs/images/2-tickets.png" width="260" alt="Tickets step: paste Jira links or keys, invalid lines are skipped"></td>
-    <td><img src="docs/images/3-results.png" width="260" alt="Results step: running, needs a decision, failed and done tickets"></td>
+    <td><img src="docs/images/3-results.png" width="260" alt="Results step: a finished ticket with its copied sections"></td>
   </tr>
   <tr valign="top">
     <td>Pick the sheet the ticket tabs go into. The card shows whether KM Tools is set up and which version it runs.</td>
     <td>Paste Jira links or keys. Anything that isn't a ticket is skipped and listed.</td>
-    <td>Each ticket shows its progress, asks you when a link doesn't match the ticket, and lists every copied section when done.</td>
+    <td>Tickets keep running in the background. When one is done, it lists every copied section and flags any link that was moved to the ticket's rows.</td>
   </tr>
 </table>
 
