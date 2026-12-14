@@ -19,7 +19,7 @@
       <h1>KM Ticket Copier</h1>
       <span id="ver" class="ver"></span>
     </div>
-    <button id="themeT" class="icon-btn" title="Switch to dark mode" aria-label="Switch to dark mode" aria-pressed="false"><span class="i i-theme"></span></button>
+    <button id="themeT" class="icon-btn" title="Theme" aria-label="Theme"><span class="i i-theme"></span></button>
   </header>
 
   <!-- Forced update: shown instead of the steps while a newer GitHub release exists (filled by popup.js) -->
@@ -28,6 +28,7 @@
     <h2>Update required</h2>
     <p id="updateText"></p>
     <a id="updateLink" class="btn block" href="#" target="_blank"><span class="i i-download"></span>Download the new version</a>
+    <button id="skipT" class="text-btn skip" title="Keep using this version, e.g. if the new release has a bug">Skip this version</button>
     <ol class="steps-list">
       <li>On the release page, download <b>km-ticket-copier.zip</b> under <b>Assets</b>.</li>
       <li>Extract it over your <b>km-ticket-copier</b> folder, replacing the files.</li>
@@ -149,6 +150,7 @@ KM-63439, KM-63440</code>
 
   <footer class="foot">
     <span id="updStatus">Checking for updates…</span>
+    <a id="updGet" href="#" target="_blank" hidden>Update</a>
     <a id="updNow" href="#">Check now</a>
   </footer>
   <script src="popup.js"></script>

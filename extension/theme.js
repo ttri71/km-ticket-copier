@@ -1,5 +1,7 @@
-// Applies the saved light/dark theme before the popup is drawn, so it never flashes white.
-// The moon/sun button in the popup header switches it (popup.js). Saved per Chrome profile.
+// Applies the saved theme before the popup is drawn, so it never flashes the wrong colors.
+// Themes: "white" (original white ☀️), "blue" (default, CalCheck style ☁️), "dark" (🌙).
+// The header button cycles them (popup.js). Saved per Chrome profile. Older saved values: "light" → blue.
 try {
-  if (localStorage.getItem('kmTheme') === 'dark') document.documentElement.dataset.theme = 'dark';
-} catch (_) { /* storage unavailable: stay light */ }
+  const t = localStorage.getItem('kmTheme');
+  if (t === 'white' || t === 'dark') document.documentElement.dataset.theme = t;
+} catch (_) { /* storage unavailable: default blue */ }

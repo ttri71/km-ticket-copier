@@ -35,7 +35,7 @@ Update notices need you signed in to **github.com** in Chrome, with access to th
 
 ## 2. KM Tools Apps Script (`apps-script/km_tools.gs`)
 
-The popup header shows the installed KM Tools version (e.g. "KM Tools v2.9"). Only update it when the release notes show a newer KM Tools version.
+The popup header shows the installed KM Tools version (e.g. "KM Tools v3.0"). Only update it when the release notes show a newer KM Tools version.
 
 ### First install (once per target sheet)
 1. Open the target sheet → **Extensions → Apps Script**.
