@@ -1,16 +1,17 @@
 /**
- * KM Tools v3.1 (2026-12-14): works in any sheet; checks the extension's target sheet ID; no tokens
+ * KM Tools v3.2 (2026-12-14): works in any sheet; checks the extension's target sheet ID; no tokens
  *   2.9: text like "11-15" stays text (no more date serials); Design Doc rows also copy their
  *        Ancillary/Chase reward table, and a Design Doc link on the wrong event row is fixed by event name.
  *   3.0: title rows with no issue are pastel green (were gray); yellow still marks issues.
  *   3.1: chase-reward tables copy formulas that use cells outside the table (other tabs, $E$6…) as their values.
+ *   3.2: a field with several IDs is written in one cell, one ID per line, and the row is made taller to fit.
  * 1) Builds ticket tabs from the hidden "_jobs" tab (used by Claude).
  * 2) Web app API for the "KM Ticket Copier" Chrome extension: checks ticket links
  *    (flag + ID, finds the right rows when a link is off) and builds the tab.
  * Source spreadsheets are only READ. Every write goes through guard_(), which blocks
  * any write outside THIS spreadsheet.
  */
-const VERSION = '3.1';
+const VERSION = '3.2';
 const JOBS = '_jobs';
 const GREEN = '#d9ead3';   // title rows with no issue (pastel green); 'gray' in jobs still means this
 const YELLOW = '#fff2b3';
@@ -135,7 +136,11 @@ function doJob_(sh, r, row, cache) {
   const type = r[3], color = r[5], note = r[6];
   const file = r[7], gid = r[8], hRow = Number(r[9]), sRow = Number(r[10]), eRow = Number(r[11]);
   if (type === 'blank') return row + 1;
-  const title = r[4] ? JSON.parse(r[4]) : [];
+  let title = r[4] ? JSON.parse(r[4]) : [];
+  // A field with several IDs (e.g. 24 Objective IDs) goes into ONE cell, one ID per line, instead of
+  // spreading across 24 columns. The row is made tall enough to show every line.
+  const lines = title.length > 2 ? title.length - 1 : 1;
+  if (title.length > 2) title = [title[0], title.slice(1).join('\n')];
   const titleRow = row, titleLen = title.length + (note ? 1 : 0);
   if (title.length) {
     const cells = note ? title.concat([note]) : title;
@@ -145,6 +150,11 @@ function doJob_(sh, r, row, cache) {
     if (color) t.setBackground(color === 'yellow' ? YELLOW : GREEN);
     t.setFontWeight('bold');
     if (note) sh.getRange(row, cells.length).setFontStyle('italic');
+    if (lines > 1) {
+      t.setVerticalAlignment('top');
+      sh.getRange(row, 2).setWrapStrategy(SpreadsheetApp.WrapStrategy.OVERFLOW);   // line breaks only; IDs stay whole
+      sh.setRowHeight(row, 21 + (lines - 1) * 17);
+    }
     row++;
   }
   if (type === 'copy') {
