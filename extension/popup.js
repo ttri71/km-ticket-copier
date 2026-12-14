@@ -33,7 +33,7 @@ function show(v) {
   if (v === 'tickets') { renderTargetLine(); $('input').focus(); }
 }
 document.querySelectorAll('#steps button').forEach(b => { b.onclick = () => show(b.dataset.v); });
-// ───────── Theme switch (header): White ☀️ → Blue ☁️ → Dark 🌙 ─────────
+// ───────── Theme switch (header): White (sun) → Blue (half circle) → Dark (moon) ─────────
 // theme.js applies the saved choice before the popup is drawn; this button cycles and saves it.
 // The button shows the current theme's icon; its tooltip names the next one.
 const THEMES = ['white', 'blue', 'dark'];
