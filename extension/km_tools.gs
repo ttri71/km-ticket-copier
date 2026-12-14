@@ -1,12 +1,14 @@
 /**
- * KM Tools v2.2 (2026-11-30): works in any sheet; checks the extension's target sheet ID; no tokens
+ * KM Tools v2.9 (2026-12-14): works in any sheet; checks the extension's target sheet ID; no tokens
+ *   2.9: text like "11-15" stays text (no more date serials); Design Doc rows also copy their
+ *        Ancillary/Chase reward table, and a Design Doc link on the wrong event row is fixed by event name.
  * 1) Builds ticket tabs from the hidden "_jobs" tab (used by Claude).
  * 2) Web app API for the "KM Ticket Copier" Chrome extension: checks ticket links
  *    (flag + ID, finds the right rows when a link is off) and builds the tab.
  * Source spreadsheets are only READ. Every write goes through guard_(), which blocks
  * any write outside THIS spreadsheet.
  */
-const VERSION = '2.8';
+const VERSION = '2.9';
 const JOBS = '_jobs';
 const GRAY = '#d9d9d9';
 const YELLOW = '#fff2b3';
@@ -144,17 +146,20 @@ function doJob_(sh, r, row, cache) {
   }
   if (type === 'copy') {
     const src = srcSheet_(file, gid, cache);
-    const cols = src.getLastColumn();
+    // Optional column span (r[14], r[15]: first/last column, 1-based) copies only a linked table, e.g. A86:H99.
+    // Without it the whole rows are copied, as before.
+    const c1 = Number(r[14]) || 1;
+    const cols = Number(r[15]) ? Number(r[15]) - c1 + 1 : src.getLastColumn();
     const n = eRow - sRow + 1;
     ensureCols_(sh, cols);
     ensureRows_(sh, row + n + 1);
     const start = row;
     if (hRow > 0) {   // 0 = the tab has no title row; the copied range starts with its own header
-      copyBlock_(src.getRange(hRow, 1, 1, cols), sh.getRange(row, 1, 1, cols));
+      copyBlock_(src.getRange(hRow, c1, 1, cols), sh.getRange(row, 1, 1, cols));
       sh.getRange(row, 1, 1, cols).setFontWeight('bold');
       row++;
     }
-    copyBlock_(src.getRange(sRow, 1, n, cols), sh.getRange(row, 1, n, cols));
+    copyBlock_(src.getRange(sRow, c1, n, cols), sh.getRange(row, 1, n, cols));
     row += n;
     sh.getRange(start, 1, row - start).shiftRowGroupDepth(1);
   } else if (type === 'table') {
@@ -172,11 +177,16 @@ function doJob_(sh, r, row, cache) {
 }
 
 // Exact copy like a manual paste: values, formulas (R1C1 so relative refs shift), formatting.
+// Number formats are set BEFORE the values. Setting them afterwards made Sheets re-read text such as
+// a Level Range "11-15" as a date (stored as 46341, shown blank). Text that Sheets could misread as a
+// date or number gets the Plain-text format, so it is stored exactly as in the source.
 function copyBlock_(src, dst) {
   guard_(dst.getSheet());
   const vals = src.getValues();
   const f = src.getFormulasR1C1();
-  dst.setValues(vals.map((row, i) => row.map((v, j) => (f[i][j] ? '' : textSafe_(v)))));
+  const fmts = src.getNumberFormats().map((row, i) => row.map((fm, j) => (!f[i][j] && misreadable_(vals[i][j])) ? '@' : fm));
+  dst.setNumberFormats(fmts);
+  dst.setValues(vals.map((row, i) => row.map((v, j) => (f[i][j] ? '' : fmts[i][j] === '@' ? v : textSafe_(v)))));
   const byFormula = {};
   const r0 = dst.getRow(), c0 = dst.getColumn();
   f.forEach((row, i) => row.forEach((x, j) => {
@@ -184,7 +194,6 @@ function copyBlock_(src, dst) {
   }));
   const sh = dst.getSheet();
   Object.keys(byFormula).forEach(x => sh.getRangeList(byFormula[x]).setFormulaR1C1(x));
-  dst.setNumberFormats(src.getNumberFormats());
   dst.setBackgrounds(src.getBackgrounds());
   dst.setFontColors(src.getFontColors());
   dst.setFontWeights(src.getFontWeights());
@@ -250,13 +259,25 @@ function build_(plan, decisions) {
   const add = (type, title, color, note, src, data) => {
     jobs.push([plan.key, plan.key, ++seq, type, title ? JSON.stringify(title) : '', color || '', note || '',
       src ? src.file : '', src ? src.gid : '', src ? src.header : '', src ? src.start : '', src ? src.end : '',
-      data ? JSON.stringify(data) : '', '']);
+      data ? JSON.stringify(data) : '', '', src && src.c1 ? src.c1 : '', src && src.c2 ? src.c2 : '']);
   };
+  // Chase-reward tables linked from a Design Doc row: copied right after it, only the linked range.
+  const addChase = list => (list || []).forEach(c => {
+    if (c.noAccess) {
+      add('title', [c.label, c.url], 'yellow', '⚠️ No access to this spreadsheet → link only, not copied');
+      report.push({ label: c.label, result: 'text', color: 'yellow', note: 'No access to the linked spreadsheet' });
+      return;
+    }
+    add('blank');
+    add('copy', [c.label, c.where], 'gray', c.note || '', c.src);
+    report.push({ label: c.label, result: 'copied', rows: c.src.start + '–' + c.src.end, color: 'gray', note: c.note || '' });
+  });
   const report = [];
   plan.sections.forEach(s => {
-    let kind = s.kind, color = s.color, note = s.note, src = s.src;
+    let kind = s.kind, color = s.color, note = s.note, src = s.src, chase = s.chase;
     if (s.ask) {
       const d = decisions[s.id] || 'skip';
+      chase = d === 'fix' ? s.chaseFix : d === 'linked' ? s.chaseLinked : null;
       // Keep the reason in every note, like the automatic warnings: "<what was wrong> → <what was done>".
       const linkedRows = src.start + '–' + src.end;
       const what = String(s.reason || 'link not confirmed').replace(/^rows hold /, '');
@@ -280,6 +301,7 @@ function build_(plan, decisions) {
       add('copy', s.title, color, note, src);
       prevCopy = true;
       report.push({ label: s.label, result: 'copied', rows: src.start + '–' + src.end, color: color, note: note });
+      addChase(chase);
     } else if (kind === 'table') {
       if (jobs.length) add('blank');
       add('table', [s.label], 'gray', '', null, s.data);
@@ -453,9 +475,22 @@ function checkLink_(s, ctx) {
     const vals = src.getRange(ln.start, 1, ln.end - ln.start + 1, width).getDisplayValues();
     const sum = ctx.summary.toLowerCase();
     const nameOk = vals.some(r => r.some(v => v && v.length >= 6 && sum.indexOf(String(v).toLowerCase()) >= 0));
-    if (nameOk) return Object.assign(base, { color: 'yellow', note: '⚠️ No flag/ID column, checked by event name' + (dateIn_(vals, ctx.text) ? ' + date' : '') });
-    return Object.assign(base, { color: '', reason: 'no Flag/ID column to check', ticketFlag: ctx.flag,
-      ask: ask_(s, linked, 'no Flag/ID column to compare with the ticket flag ' + (ctx.flag || '(none)') + ', and the event name is not in these rows', null) });
+    const isDesign = /design/i.test(s.label);
+    // Chase reward: the event row's Ancillary/Chase column links to a highlighted reward table; it is copied after the row.
+    const chaseOf = (a, b) => chaseFor_(src, a, b, ln.file, ln.gid, ctx);
+    if (nameOk) return Object.assign(base, { color: 'yellow', chase: chaseOf(ln.start, ln.end),
+      note: '⚠️ No flag/ID column, checked by event name' + (dateIn_(vals, ctx.text) ? ' + date' : '') });
+    // Design Doc link on the wrong event row: find the row for this event (name, then date / flag).
+    const ev = isDesign ? findEventRow_(src, ctx, header) : null;
+    if (ev && ev.sure) {
+      return Object.assign(base, { src: Object.assign(base.src, { start: ev.row, end: ev.row }), color: 'yellow', chase: chaseOf(ev.row, ev.row),
+        note: '⚠️ Link was off (' + ln.start + '–' + ln.end + ' is not this event) → copied the event row ' + ev.row + ' (' + ev.why + ')' });
+    }
+    const fix = ev ? { start: ev.row, end: ev.row, flagMatched: false } : null;
+    return Object.assign(base, { color: '', reason: 'no Flag/ID column to check', ticketFlag: ctx.flag, fix: fix,
+      chaseLinked: chaseOf(ln.start, ln.end), chaseFix: fix ? chaseOf(fix.start, fix.end) : null,
+      ask: ask_(s, linked, 'no Flag/ID column to compare with the ticket flag ' + (ctx.flag || '(none)') + ', and the event name is not in these rows' +
+        (ev ? ' (row ' + ev.row + ' may be this event: ' + ev.why + ')' : ''), fix) });
   }
 
   const tids = s.ids.length ? s.ids : ctx.allIds;
@@ -617,6 +652,96 @@ function findBlock_(sh, idCol, flagCol, tids, flag, cross, nearRow) {
   return { start: top + s, end: top + e, flagMatched: flagMatched };
 }
 
+// ───────────────────────── Design Doc: event row + chase reward ─────────────────────────
+// The row whose event name (first line of a cell, 6+ chars) appears in the ticket summary.
+// Longest name wins; ties are broken by the ticket's date and flag. sure = exactly one best row.
+function findEventRow_(sh, ctx, header) {
+  const last = Math.min(sh.getLastRow(), 5000), w = sh.getLastColumn();
+  if (last <= header) return null;
+  const vals = sh.getRange(header + 1, 1, last - header, w).getDisplayValues();
+  const sum = ctx.summary.toLowerCase();
+  let best = [];
+  vals.forEach((r, i) => {
+    let len = 0;
+    r.forEach(v => {
+      const name = String(v).split('\n')[0].trim();
+      if (name.length >= 6 && !/^https?:/i.test(name) && !/^[\d\s\/.:-]+$/.test(name) && sum.indexOf(name.toLowerCase()) >= 0) len = Math.max(len, name.length);
+    });
+    if (!len) return;
+    const date = dateIn_([r], ctx.text), flag = !!ctx.flag && r.some(v => String(v).indexOf(ctx.flag) >= 0);
+    const score = len * 4 + (date ? 2 : 0) + (flag ? 1 : 0);
+    const hit = { row: header + 1 + i, score: score, why: 'event name' + (date ? ' + date' : '') + (flag ? ' + flag' : '') };
+    if (!best.length || score > best[0].score) best = [hit];
+    else if (score === best[0].score) best.push(hit);
+  });
+  if (!best.length) return null;
+  return Object.assign(best[0], { sure: best.length === 1 });
+}
+
+// Links in the event row's "Ancillary Rewards" / "Chase Reward" column → the highlighted tables to copy.
+function chaseFor_(sh, r1, r2, file, gid, ctx) {
+  const col = chaseCol_(sh, r1);
+  if (!col) return [];
+  const out = [], seen = {};
+  for (let r = r1; r <= r2; r++) {
+    const cell = sh.getRange(r, col.col);
+    // A full URL written in the cell wins: the cell's own link can be a relative "#range=…" that Sheets
+    // resolves against the design tab, which would point at the wrong table.
+    let urls = String(cell.getDisplayValue()).match(/https?:\/\/\S+/g) || [];
+    if (!urls.some(u => rangeLink_(u, file, gid))) {
+      urls = [];
+      try { const rt = cell.getRichTextValue(); if (rt) { rt.getRuns().forEach(x => urls.push(x.getLinkUrl())); urls.push(rt.getLinkUrl()); } } catch (_) {}
+      const fx = String(cell.getFormula()).match(/HYPERLINK\(\s*"([^"]+)"/i);
+      if (fx) urls.push(fx[1]);
+    }
+    urls.forEach(u => {
+      const L = rangeLink_(u, file, gid);
+      if (!L) return;
+      const key = L.file + '|' + L.gid + '|' + L.r1 + '|' + L.r2 + '|' + L.c1 + '|' + L.c2;
+      if (seen[key]) return;
+      seen[key] = 1;
+      out.push(L);
+    });
+  }
+  return out.map((L, k) => {
+    const label = col.title + (out.length > 1 ? ' (' + (k + 1) + ')' : '');
+    let tab;
+    try { tab = srcSheet_(L.file, L.gid, ctx.files); } catch (e) { return { label: label, url: L.url, noAccess: true }; }
+    const cols = L.c1 ? a1_(L.r1, L.c1).replace(/\d+$/, '') + L.r1 + ':' + a1_(L.r2, L.c2 || L.c1).replace(/\d+$/, '') + L.r2 : L.r1 + ':' + L.r2;
+    return { label: label, where: tab.getName() + ' ' + cols,
+             src: { file: L.file, gid: L.gid, header: 0, start: L.r1, end: L.r2, c1: L.c1 || '', c2: L.c1 ? (L.c2 || L.c1) : '' } };
+  });
+}
+
+// Nearest header cell above the event row that reads "Ancillary …" or "Chase …" (one short line).
+function chaseCol_(sh, row) {
+  const hits = sh.createTextFinder('^\\s*(ancillary|chase)').useRegularExpression(true).matchCase(false).findAll()
+    .filter(c => c.getRow() < row && /^\s*(ancillary|chase)[^\n]{0,40}$/i.test(String(c.getDisplayValue())))
+    .sort((a, b) => b.getRow() - a.getRow());
+  return hits.length ? { col: hits[0].getColumn(), title: String(hits[0].getDisplayValue()).trim() } : null;
+}
+
+// A link to a sheet range: full URL (…/d/<file>/edit?gid=<gid>#gid=<gid>&range=A86:H99) or relative (#gid=…&range=…, #range=…).
+// A relative link without gid points to the same tab. Returns rows r1–r2 and, when given, columns c1–c2 (1-based).
+function rangeLink_(u, file, gid) {
+  u = String(u || '').trim();
+  try { u = decodeURIComponent(u); } catch (_) {}
+  const f = u.match(/spreadsheets\/d\/([\w-]+)/);
+  if (!f && u.charAt(0) !== '#') return null;
+  const g = u.match(/[#&?]gid=(\d+)/);
+  const r = u.match(/range=([A-Z]*)(\d+)(?::([A-Z]*)(\d+))?/i);
+  if (!r || (f && !g)) return null;
+  const c1 = colNum_(r[1]), c2 = colNum_(r[3]);
+  return { url: u, file: f ? f[1] : file, gid: g ? g[1] : String(gid), r1: Number(r[2]), r2: Number(r[4] || r[2]),
+           c1: c1 || 0, c2: c2 || c1 || 0 };
+}
+function colNum_(s) {
+  s = String(s || '').toUpperCase();
+  let n = 0;
+  for (let i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64);
+  return n;
+}
+
 function dateIn_(vals, text) {
   return vals.some(r => r.some(v => /\d{1,2}\/\d{1,2}\/\d{4}/.test(v) && text.indexOf(String(v).match(/\d{1,2}\/\d{1,2}\/\d{4}/)[0]) >= 0));
 }
@@ -625,6 +750,14 @@ function uniq_(a) { return a.filter((x, i) => a.indexOf(x) === i); }
 // ───────────────────────── Helpers ─────────────────────────
 function textSafe_(v) {
   return (typeof v === 'string' && v.trim() !== '' && /^[\d\s\-\/.:,+]+$/.test(v)) ? "'" + v : v;
+}
+// Text Sheets would turn into a number, date, boolean or formula if written as-is:
+// "11-15", "1/2", "007", "1,5", "50%", "$5", "1e5", "TRUE", "=x"…
+function misreadable_(v) {
+  if (typeof v !== 'string') return false;
+  const s = v.trim();
+  return s !== '' && (/^[\d\s\-\/.:,+]+$/.test(s) || /^[-+]?[$€£]?\s*[\d.,]+\s*%?$/.test(s) ||
+    /^[-+]?\d+(\.\d+)?e[-+]?\d+$/i.test(s) || /^(true|false)$/i.test(s) || /^[=+]/.test(s));
 }
 function srcSheet_(file, gid, cache) {
   if (file === target_().getId()) throw new Error('Source cannot be the data sheet itself');

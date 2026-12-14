@@ -4,7 +4,7 @@ const ACTIVE = ['queued', 'reading', 'checking', 'building', 'decided', 'cancell
 const jiraAbort = {};   // ticket key → AbortController for its Jira read
 const STUCK_MS = 8 * 60 * 1000;
 const VERIFY_TTL = 10 * 60 * 1000;
-const MIN_VERSION = 2.8;
+const MIN_VERSION = 2.9;   // 2.9: "11-15" stays text, chase-reward tables
 const WATCH_MIN = 0.5;   // watchdog: wakes the worker every 30 s if Chrome paused it
 // New-version check: reads the repo's latest GitHub release page with the user's own GitHub login (private repo).
 const REPO = 'ttri71/km-ticket-copier';
