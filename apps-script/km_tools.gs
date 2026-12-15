@@ -1,17 +1,18 @@
 /**
- * KM Tools v3.2 (2026-12-14): works in any sheet; checks the extension's target sheet ID; no tokens
+ * KM Tools v3.3 (2026-12-15): works in any sheet; checks the extension's target sheet ID; no tokens
  *   2.9: text like "11-15" stays text (no more date serials); Design Doc rows also copy their
  *        Ancillary/Chase reward table, and a Design Doc link on the wrong event row is fixed by event name.
  *   3.0: title rows with no issue are pastel green (were gray); yellow still marks issues.
  *   3.1: chase-reward tables copy formulas that use cells outside the table (other tabs, $E$6…) as their values.
  *   3.2: a field with several IDs is written in one cell, one ID per line, and the row is made taller to fit.
+ *   3.3: numbers in cells with a blank format (e.g. Plain-text cells holding a number) show again instead of looking empty.
  * 1) Builds ticket tabs from the hidden "_jobs" tab (used by Claude).
  * 2) Web app API for the "KM Ticket Copier" Chrome extension: checks ticket links
  *    (flag + ID, finds the right rows when a link is off) and builds the tab.
  * Source spreadsheets are only READ. Every write goes through guard_(), which blocks
  * any write outside THIS spreadsheet.
  */
-const VERSION = '3.2';
+const VERSION = '3.3';
 const JOBS = '_jobs';
 const GREEN = '#d9ead3';   // title rows with no issue (pastel green); 'gray' in jobs still means this
 const YELLOW = '#fff2b3';
@@ -211,7 +212,8 @@ function copyBlock_(src, dst, localOnly) {
     const r2 = r1 + vals.length - 1, c2 = c1 + (vals[0] || []).length - 1;
     f = f.map((row, i) => row.map((x, j) => (x && reachesOutside_(fa[i][j], r1, c1, r2, c2)) ? (conv++, '') : x));
   }
-  const fmts = src.getNumberFormats().map((row, i) => row.map((fm, j) => (!f[i][j] && misreadable_(vals[i][j])) ? '@' : fm));
+  // A blank format (e.g. a Plain-text cell with no pattern holding a number) would show the copied value as empty: use Automatic.
+  const fmts = src.getNumberFormats().map((row, i) => row.map((fm, j) => (!f[i][j] && misreadable_(vals[i][j])) ? '@' : (fm || 'General')));
   dst.setNumberFormats(fmts);
   dst.setValues(vals.map((row, i) => row.map((v, j) => (f[i][j] ? '' : fmts[i][j] === '@' ? v : textSafe_(v)))));
   const byFormula = {};
