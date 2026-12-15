@@ -1,5 +1,5 @@
 /**
- * KM Tools v3.4 (2026-12-15): works in any sheet; checks the extension's target sheet ID; no tokens
+ * KM Tools v3.5 (2026-12-15): works in any sheet; checks the extension's target sheet ID; no tokens
  *   2.9: text like "11-15" stays text (no more date serials); Design Doc rows also copy their
  *        Ancillary/Chase reward table, and a Design Doc link on the wrong event row is fixed by event name.
  *   3.0: title rows with no issue are pastel green (were gray); yellow still marks issues.
@@ -8,13 +8,15 @@
  *   3.3: numbers in cells with a blank format (e.g. Plain-text cells holding a number) show again instead of looking empty.
  *   3.4: chase-reward (Ancillary) tables get an Inputs block: cells their formulas use outside the table are pulled
  *        live (IMPORTRANGE, label links to the original cell) and the formulas stay live; a Level dropdown picks the level.
+ *   3.5: sections start collapsed with the +/- on their title row (Ancillary tables stay open); blocks split by
+ *        blank rows (e.g. a loot table's free / silver / gold) get their own group under their first row.
  * 1) Builds ticket tabs from the hidden "_jobs" tab (used by Claude).
  * 2) Web app API for the "KM Ticket Copier" Chrome extension: checks ticket links
  *    (flag + ID, finds the right rows when a link is off) and builds the tab.
  * Source spreadsheets are only READ. Every write goes through guard_(), which blocks
  * any write outside THIS spreadsheet.
  */
-const VERSION = '3.4';
+const VERSION = '3.5';
 const JOBS = '_jobs';
 const GREEN = '#d9ead3';   // title rows with no issue (pastel green); 'gray' in jobs still means this
 const YELLOW = '#fff2b3';
@@ -99,11 +101,17 @@ function runJobs() {
   } finally { lock.releaseLock(); }
 }
 
+// Row groups to close once the tab is built: [{ row, depth }]. Ancillary sections are not listed, so they stay open.
+let FOLD_ = [];
+
 function buildTab_(base, jobRows, cache) {
   const ss = target_();
   checkCancel_();
   const sh = guard_(ss.insertSheet(freeName_(ss, base), 0));
+  // Each section's rows are a group under its title row: put the +/- on the title row (not the row below).
+  sh.setRowGroupControlPosition(SpreadsheetApp.GroupControlTogglePosition.BEFORE);
   let row = 1;
+  FOLD_ = [];
   try {
     const real = jobRows.filter(r => r[3] !== 'blank').length;
     let k = 0;
@@ -116,6 +124,9 @@ function buildTab_(base, jobRows, cache) {
       }
       row = doJob_(sh, r, row, cache);
     });
+    // Sections start closed (only the title rows show; click + to open one), except Ancillary tables.
+    // Inner blocks first, then their sections.
+    FOLD_.sort((a, b) => b.depth - a.depth).forEach(g => { try { sh.getRowGroup(g.row, g.depth).collapse(); } catch (_) {} });
   } catch (e) {
     // Stopped half-way: remove only the tab this request just created, so no partial tab is left.
     if (e.message === 'CANCELLED') { try { ss.deleteSheet(guard_(sh)); } catch (_) {} }
@@ -196,8 +207,19 @@ function doJob_(sh, r, row, cache) {
       (res.linked && res.conv ? '; ' : '') +
       (res.conv ? res.conv + ' formula' + s_(res.conv) + ' used cells outside this table → copied as the value shown' : '');
     if (msg && titleLen) sh.getRange(titleRow, titleLen + 1).setValue('ℹ️ ' + msg).setFontStyle('italic');
+    const dataTop = row;
     row += n;
     sh.getRange(start, 1, row - start).shiftRowGroupDepth(1);
+    if (r[16] !== 'local') {
+      FOLD_.push({ row: start, depth: 1 });
+      // Blocks split by blank rows (e.g. a loot table's free / silver / gold parts) get their own group:
+      // the block's first row stays visible with the +, the rest folds under it.
+      blocksOf_(src.getRange(sRow, c1, n, cols).getDisplayValues()).forEach(bk => {
+        if (bk.len < 2) return;
+        sh.getRange(dataTop + bk.top + 1, 1, bk.len - 1).shiftRowGroupDepth(1);
+        FOLD_.push({ row: dataTop + bk.top + 1, depth: 2 });
+      });
+    }
   } else if (type === 'table') {
     const data = JSON.parse(r[12]);
     const w = Math.max.apply(null, data.map(d => d.length));
@@ -207,9 +229,24 @@ function doJob_(sh, r, row, cache) {
     sh.getRange(row, 1, arr.length, w).setValues(arr);
     sh.getRange(row, 1, 1, w).setFontWeight('bold');
     sh.getRange(row, 1, arr.length).shiftRowGroupDepth(1);
+    FOLD_.push({ row: row, depth: 1 });
     row += arr.length;
   }
   return row;
+}
+
+// Runs of non-empty rows separated by fully blank rows: [{ top, len }] (top = 0-based index in vals).
+// Only returned when there are at least 2 runs; one run means the section has no inner blocks.
+function blocksOf_(vals) {
+  const out = [];
+  let cur = null;
+  vals.forEach((rw, i) => {
+    const empty = rw.every(v => String(v).trim() === '');
+    if (empty) { cur = null; return; }
+    if (!cur) out.push(cur = { top: i, len: 0 });
+    cur.len++;
+  });
+  return out.length > 1 ? out : [];
 }
 
 // Exact copy like a manual paste: values, formulas (R1C1 so relative refs shift), formatting.
