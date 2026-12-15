@@ -1,18 +1,20 @@
 /**
- * KM Tools v3.3 (2026-12-15): works in any sheet; checks the extension's target sheet ID; no tokens
+ * KM Tools v3.4 (2026-12-15): works in any sheet; checks the extension's target sheet ID; no tokens
  *   2.9: text like "11-15" stays text (no more date serials); Design Doc rows also copy their
  *        Ancillary/Chase reward table, and a Design Doc link on the wrong event row is fixed by event name.
  *   3.0: title rows with no issue are pastel green (were gray); yellow still marks issues.
  *   3.1: chase-reward tables copy formulas that use cells outside the table (other tabs, $E$6…) as their values.
  *   3.2: a field with several IDs is written in one cell, one ID per line, and the row is made taller to fit.
  *   3.3: numbers in cells with a blank format (e.g. Plain-text cells holding a number) show again instead of looking empty.
+ *   3.4: chase-reward (Ancillary) tables get an Inputs block: cells their formulas use outside the table are pulled
+ *        live (IMPORTRANGE, label links to the original cell) and the formulas stay live; a Level dropdown picks the level.
  * 1) Builds ticket tabs from the hidden "_jobs" tab (used by Claude).
  * 2) Web app API for the "KM Ticket Copier" Chrome extension: checks ticket links
  *    (flag + ID, finds the right rows when a link is off) and builds the tab.
  * Source spreadsheets are only READ. Every write goes through guard_(), which blocks
  * any write outside THIS spreadsheet.
  */
-const VERSION = '3.3';
+const VERSION = '3.4';
 const JOBS = '_jobs';
 const GREEN = '#d9ead3';   // title rows with no issue (pastel green); 'gray' in jobs still means this
 const YELLOW = '#fff2b3';
@@ -168,19 +170,32 @@ function doJob_(sh, r, row, cache) {
     ensureCols_(sh, cols);
     ensureRows_(sh, row + n + 1);
     const start = row;
+    // r[16] = 'local': a chase-reward (Ancillary) table. Cells its formulas use outside the table (another
+    // tab such as Fund!B123, or cells above it such as $E$6) get an Inputs block above the table: each
+    // value is pulled live from the source with IMPORTRANGE and its label links to the original cell.
+    // The table's formulas point at those inputs, so typing over an input recalculates the table.
+    let inputs = null;
+    if (r[16] === 'local') {
+      inputs = outsideInputs_(src.getRange(sRow, c1, n, cols));
+      if (inputs.list.length) {
+        ensureRows_(sh, row + inputs.list.length * 2 + n + 2);
+        row = writeInputs_(sh, row, inputs, file);
+      }
+    }
     if (hRow > 0) {   // 0 = the tab has no title row; the copied range starts with its own header
       copyBlock_(src.getRange(hRow, c1, 1, cols), sh.getRange(row, 1, 1, cols));
       sh.getRange(row, 1, 1, cols).setFontWeight('bold');
       row++;
     }
-    // r[16] = 'local': a chase-reward table. Formulas that use cells outside the table (another tab such as
-    // Fund!B123, another file, or cells above/beside it such as $E$6) would show #REF! or wrong numbers in
-    // the data sheet, so they are copied as the value they display. Formulas inside the table stay live.
-    const conv = copyBlock_(src.getRange(sRow, c1, n, cols), sh.getRange(row, 1, n, cols), r[16] === 'local');
-    if (conv && titleLen) {
-      sh.getRange(titleRow, titleLen + 1).setValue('ℹ️ ' + conv + ' formula' + (conv > 1 ? 's' : '') +
-        ' used cells outside this table → copied as the value shown').setFontStyle('italic');
-    }
+    // Formulas that use outside cells which can't be linked as an input (a range such as Fund!A1:A9,
+    // INDIRECT, OFFSET, another file, a named range) would show #REF! or wrong numbers in the data sheet,
+    // so they are copied as the value they display. Formulas inside the table stay live.
+    const res = copyBlock_(src.getRange(sRow, c1, n, cols), sh.getRange(row, 1, n, cols), inputs);
+    const s_ = k => k > 1 ? 's' : '';
+    const msg = (res.linked ? res.linked + ' formula' + s_(res.linked) + ' used cells outside this table → linked to the Inputs above' : '') +
+      (res.linked && res.conv ? '; ' : '') +
+      (res.conv ? res.conv + ' formula' + s_(res.conv) + ' used cells outside this table → copied as the value shown' : '');
+    if (msg && titleLen) sh.getRange(titleRow, titleLen + 1).setValue('ℹ️ ' + msg).setFontStyle('italic');
     row += n;
     sh.getRange(start, 1, row - start).shiftRowGroupDepth(1);
   } else if (type === 'table') {
@@ -201,16 +216,24 @@ function doJob_(sh, r, row, cache) {
 // Number formats are set BEFORE the values. Setting them afterwards made Sheets re-read text such as
 // a Level Range "11-15" as a date (stored as 46341, shown blank). Text that Sheets could misread as a
 // date or number gets the Plain-text format, so it is stored exactly as in the source.
-// localOnly (chase tables): formulas reaching outside the copied block are written as their current value.
-// Returns how many formulas were turned into values.
-function copyBlock_(src, dst, localOnly) {
+// inputs (chase tables, from outsideInputs_): formulas reaching outside the copied block point at the
+// Inputs block instead; the ones that can't are written as their current value.
+// Returns { conv: formulas turned into values, linked: formulas pointed at the inputs }.
+function copyBlock_(src, dst, inputs) {
   guard_(dst.getSheet());
   const vals = src.getValues();
-  let f = src.getFormulasR1C1(), conv = 0;
-  if (localOnly) {
-    const fa = src.getFormulas(), r1 = src.getRow(), c1 = src.getColumn();
-    const r2 = r1 + vals.length - 1, c2 = c1 + (vals[0] || []).length - 1;
-    f = f.map((row, i) => row.map((x, j) => (x && reachesOutside_(fa[i][j], r1, c1, r2, c2)) ? (conv++, '') : x));
+  let f = src.getFormulasR1C1(), conv = 0, linked = 0;
+  const a1f = {};   // A1 formula → destination cells (formulas rewritten to use the inputs)
+  if (inputs) {
+    const fa = src.getFormulas(), b = blockOf_(src, dst);
+    f = f.map((row, i) => row.map((x, j) => {
+      if (!x || !reachesOutside_(fa[i][j], b.r1, b.c1, b.r2, b.c2)) return x;
+      const g = relink_(fa[i][j], b, k => inputs.addr[k]);
+      if (!g) { conv++; return ''; }
+      linked++;
+      (a1f[g] = a1f[g] || []).push(a1_(b.r1 + b.dr + i, b.c1 + b.dc + j));
+      return 'A1';   // marker: a formula, written below in A1 form
+    }));
   }
   // A blank format (e.g. a Plain-text cell with no pattern holding a number) would show the copied value as empty: use Automatic.
   const fmts = src.getNumberFormats().map((row, i) => row.map((fm, j) => (!f[i][j] && misreadable_(vals[i][j])) ? '@' : (fm || 'General')));
@@ -219,17 +242,167 @@ function copyBlock_(src, dst, localOnly) {
   const byFormula = {};
   const r0 = dst.getRow(), c0 = dst.getColumn();
   f.forEach((row, i) => row.forEach((x, j) => {
-    if (x) (byFormula[x] = byFormula[x] || []).push(a1_(r0 + i, c0 + j));
+    if (x && x !== 'A1') (byFormula[x] = byFormula[x] || []).push(a1_(r0 + i, c0 + j));
   }));
   const sh = dst.getSheet();
   Object.keys(byFormula).forEach(x => sh.getRangeList(byFormula[x]).setFormulaR1C1(x));
+  Object.keys(a1f).forEach(x => sh.getRangeList(a1f[x]).setFormula(x));
   dst.setBackgrounds(src.getBackgrounds());
   dst.setFontColors(src.getFontColors());
   dst.setFontWeights(src.getFontWeights());
   dst.setFontStyles(src.getFontStyles());
   dst.setHorizontalAlignments(src.getHorizontalAlignments());
   dst.setWrapStrategies(src.getWrapStrategies());
-  return conv;
+  return { conv: conv, linked: linked };
+}
+
+// ───────────────────────── Chase tables: Inputs block ─────────────────────────
+// Source block bounds and the shift to its destination.
+function blockOf_(src, dst) {
+  const r1 = src.getRow(), c1 = src.getColumn();
+  return { r1: r1, c1: c1, r2: r1 + src.getNumRows() - 1, c2: c1 + src.getNumColumns() - 1,
+           dr: dst ? dst.getRow() - r1 : 0, dc: dst ? dst.getColumn() - c1 : 0, tab: src.getSheet().getName() };
+}
+
+// Rewrite an A1 formula of the block: references inside the block are shifted to its new place; a single
+// cell outside it (same tab or another tab of the same file) becomes addrOf("'Tab'!A1").
+// Returns null when the formula can't be linked: a range reaching outside, another file (IMPORTRANGE),
+// INDIRECT / OFFSET / IMPORT…, whole columns or rows, named ranges, or an input addrOf() refuses.
+function relink_(fa, b, addrOf) {
+  const s = String(fa || '');
+  const bare = s.replace(/"([^"]|"")*"/g, '""');
+  if (/\b(IMPORTRANGE|INDIRECT|OFFSET|IMPORTDATA|IMPORTXML|IMPORTHTML|IMPORTFEED|GETPIVOTDATA)\s*\(/i.test(bare)) return null;
+  if (/(^|[^A-Z0-9_$.])\$?[A-Z]{1,3}:\$?[A-Z]{1,3}(?![A-Z0-9_(])/i.test(bare) || /(^|[^A-Z0-9_$.:])\$?\d+:\$?\d+(?![\d.])/.test(bare)) return null;
+  const col = c => a1_(1, c).replace(/\d+$/, '');
+  const inBlk = (c, r) => r >= b.r1 && r <= b.r2 && c >= b.c1 && c <= b.c2;
+  const REF = /(^|[^A-Z0-9_.$'!])((?:'(?:[^']|'')+'|[A-Z_][A-Z0-9_.]*)!)?(\$?)([A-Z]{1,3})(\$?)(\d+)(?::(\$?)([A-Z]{1,3})(\$?)(\d+))?(?![A-Z0-9_(!])/gi;
+  let ok = true;
+  const parts = s.split(/("(?:[^"]|"")*")/);   // odd parts are text in quotes: left as is
+  const out = parts.map((p, k) => {
+    if (k % 2) return p;
+    const q = p.replace(REF, (all, pre, sheet, d1, ca, d2, ra, d3, cb, d4, rb) => {
+      let tab = sheet ? sheet.slice(0, -1) : '';
+      if (tab.charAt(0) === "'") tab = tab.slice(1, -1).replace(/''/g, "'");
+      const own = !tab || tab === b.tab;
+      const c = colNum_(ca), r = Number(ra);
+      if (own && inBlk(c, r) && (!cb || inBlk(colNum_(cb), Number(rb)))) {
+        const one = (dc, cc, dr, rr) => dc + col(cc + b.dc) + dr + (rr + b.dr);
+        return pre + one(d1, c, d2, r) + (cb ? ':' + one(d3, colNum_(cb), d4, Number(rb)) : '');
+      }
+      if (cb) { ok = false; return all; }
+      const a = addrOf("'" + (own ? b.tab : tab).replace(/'/g, "''") + "'!" + ca.toUpperCase() + r);
+      if (!a) { ok = false; return all; }
+      return pre + a;
+    });
+    // A whole word left that isn't a function call or TRUE/FALSE is a named range: can't be linked.
+    const W = /[A-Z_][A-Z0-9_.]*/gi;
+    const rest = p.replace(REF, (all, pre) => pre + ' ');
+    let w;
+    while ((w = W.exec(rest))) {
+      const prev = rest.charAt(w.index - 1);
+      if (prev && /[A-Z0-9_.]/i.test(prev)) continue;
+      if (/^\s*\(/.test(rest.slice(w.index + w[0].length))) continue;
+      if (/^(TRUE|FALSE)$/i.test(w[0])) continue;
+      ok = false;
+    }
+    return q;
+  }).join('');
+  return ok ? out : null;
+}
+
+// Every outside cell the block's formulas use, in order of first use: { list: [{ key, tab, gid, a1, fmt, label }], addr: {} }.
+// Only formulas that can be fully linked count; a cell on a tab that no longer exists is left out.
+function outsideInputs_(src) {
+  const b = blockOf_(src, null), ss = src.getSheet().getParent(), fa = src.getFormulas();
+  const list = [], seen = {};
+  fa.forEach(row => row.forEach(x => {
+    if (!x || !reachesOutside_(x, b.r1, b.c1, b.r2, b.c2)) return;
+    const found = [];
+    const g = relink_(x, b, key => {
+      const m = key.match(/^'((?:[^']|'')*)'!([A-Z]+)(\d+)$/);
+      const sh = m && ss.getSheetByName(m[1].replace(/''/g, "'"));
+      if (!sh) return null;
+      found.push({ key: key, sh: sh, a1: m[2] + m[3], r: Number(m[3]), c: colNum_(m[2]) });
+      return 'A1';
+    });
+    if (!g) return;
+    found.forEach(x => {
+      if (seen[x.key]) return;
+      seen[x.key] = 1;
+      const cell = x.sh.getRange(x.r, x.c);
+      const near = x.c > 1 ? String(x.sh.getRange(x.r, x.c - 1).getDisplayValue()).trim() : '';
+      list.push({ key: x.key, tab: x.sh.getName(), gid: x.sh.getSheetId(), a1: x.a1, c: x.c,
+                  fmt: cell.getNumberFormat() || 'General', label: near && !misreadable_(near) ? near : '',
+                  level: levelTable_(x.sh, x.r, x.c) });
+    });
+  }));
+  return { list: list, addr: {} };
+}
+
+// Is the cell in a level table? Column A holds numbers (the level) under a header reading "KL…" or "Level…",
+// e.g. Fund: A3 "KL", A4:A123 = 15…40, B = XP. Returns { key, head, top, bot, cur, levels } or null.
+function levelTable_(sh, r, c) {
+  if (c < 2) return null;
+  const from = Math.max(1, r - 600), to = Math.min(sh.getLastRow(), r + 600);
+  if (to < r) return null;
+  const a = sh.getRange(from, 1, to - from + 1, 1).getDisplayValues().map(x => String(x[0]).trim());
+  const num = s => /^-?\d+(\.\d+)?$/.test(s);
+  const at = k => a[k - from];
+  if (!num(at(r))) return null;
+  let top = r, bot = r;
+  while (top - 1 >= from && num(at(top - 1))) top--;
+  while (bot + 1 <= to && num(at(bot + 1))) bot++;
+  const head = top - 1 >= from ? at(top - 1) : '';
+  if (!/^(KL|level)\b/i.test(head)) return null;
+  const levels = uniq_(a.slice(top - from, bot - from + 1));
+  if (levels.length < 2) return null;
+  return { key: sh.getName() + '|' + (top - 1), head: head, top: top, bot: bot, cur: at(r), levels: levels };
+}
+
+// Inputs block: a header row, then a Level dropdown for each level table the inputs sit in, then one row
+// per input. A = link to the original cell, B = its value pulled live with IMPORTRANGE (or looked up for the
+// chosen level; type over it to adjust), C = the source's own label next to that cell, if any.
+// Fills inputs.addr (key → $B$row) and returns the next free row.
+function writeInputs_(sh, row, inputs, file) {
+  guard_(sh);
+  const url = 'https://docs.google.com/spreadsheets/d/' + file;
+  const q = s => String(s).replace(/"/g, '""');
+  const quote = t => "'" + t.replace(/'/g, "''") + "'";
+  ensureCols_(sh, 3);
+  sh.getRange(row, 1, 1, 3).setValues([['Inputs', 'Value',
+    'Live from the source. Pick a Level or type over a value to adjust the table; re-run the ticket to go back to live. #REF! → click it → Allow access.']]);
+  sh.getRange(row, 1, 1, 2).setFontWeight('bold');
+  sh.getRange(row, 3).setFontStyle('italic');
+  row++;
+  const lv = {}, tables = uniq_(inputs.list.filter(x => x.level).map(x => x.level.key));
+  tables.forEach(k => {
+    const x = inputs.list.filter(i => i.level && i.level.key === k)[0], L = x.level;
+    const name = 'Level (' + L.head + ')' + (tables.length > 1 ? ' · ' + x.tab : '');
+    sh.getRange(row, 1).setValue(name).setFontWeight('bold');
+    const cell = sh.getRange(row, 2);
+    cell.setNumberFormat('General').setValue(Number(L.cur)).setBackground(YELLOW).setFontWeight('bold')
+      .setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(L.levels, true).setAllowInvalid(false).build());
+    sh.getRange(row, 3).setValue('Pick a level: the values below marked "for the Level" follow it').setFontStyle('italic');
+    lv[k] = '$B$' + row;
+    row++;
+  });
+  inputs.list.forEach(x => {
+    sh.getRange(row, 1).setFormula('=HYPERLINK("' + q(url + '/edit#gid=' + x.gid + '&range=' + x.a1) + '","' + q(x.tab + '!' + x.a1 + ' ↗') + '")');
+    let fx;
+    if (x.level) {
+      // The value in this column for the chosen level, looked up live in the source's level table.
+      const L = x.level, rng = quote(x.tab) + '!A' + L.top + ':' + a1_(L.bot, x.c);
+      fx = '=VLOOKUP(VALUE(' + lv[L.key] + '),IMPORTRANGE("' + q(url) + '","' + q(rng) + '"),' + x.c + ',FALSE)';
+    } else {
+      fx = '=IMPORTRANGE("' + q(url) + '","' + q(quote(x.tab) + '!' + x.a1) + '")';
+    }
+    sh.getRange(row, 2).setNumberFormat(x.fmt).setFormula(fx).setBackground(YELLOW);
+    const note = x.level ? 'for the Level above' + (x.label ? ' · ' + x.label : '') : x.label;
+    if (note) sh.getRange(row, 3).setValue(textSafe_(note)).setFontStyle('italic');
+    inputs.addr[x.key] = '$B$' + row;
+    row++;
+  });
+  return row;
 }
 
 // ───────────────────────── Web app API (Chrome extension) ─────────────────────────
