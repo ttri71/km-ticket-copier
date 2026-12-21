@@ -10,6 +10,7 @@
 # The release has one asset, km-ticket-copier.zip, which extracts to:
 #   km-ticket-copier/extension/              ← Chrome extension (Load unpacked this folder)
 #   km-ticket-copier/apps-script/km_tools.gs ← KM Tools Apps Script
+#   km-ticket-copier/scripts/                ← optional one-command KM Tools update (setup-km-deploy.sh, deploy-km-tools.sh)
 #   km-ticket-copier/README.md               ← install / update guide for both (release/README.md)
 set -euo pipefail
 
@@ -43,6 +44,12 @@ OUT="$TMP/km-ticket-copier"; mkdir -p "$OUT/extension" "$OUT/apps-script"
 git archive "$SHA:extension" | tar -x -C "$OUT/extension"
 git archive "$SHA:apps-script" | tar -x -C "$OUT/apps-script"
 file release/README.md > "$OUT/README.md"
+# Optional one-command KM Tools update for users (Mac). km-deploy.env is personal and never shipped.
+mkdir -p "$OUT/scripts"
+for f in setup-km-deploy.sh deploy-km-tools.sh km-deploy.env.example; do
+  file "scripts/$f" > "$OUT/scripts/$f"
+done
+chmod +x "$OUT/scripts/"*.sh
 ZIP="$TMP/km-ticket-copier.zip"
 (cd "$TMP" && zip -qrX "$ZIP" km-ticket-copier -x '*/.DS_Store')
 
