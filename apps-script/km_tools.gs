@@ -1,5 +1,5 @@
 /**
- * KM Tools v3.5 (2026-12-15): works in any sheet; checks the extension's target sheet ID; no tokens
+ * KM Tools v3.6 (2026-12-21): works in any sheet; checks the extension's target sheet ID; no tokens
  *   2.9: text like "11-15" stays text (no more date serials); Design Doc rows also copy their
  *        Ancillary/Chase reward table, and a Design Doc link on the wrong event row is fixed by event name.
  *   3.0: title rows with no issue are pastel green (were gray); yellow still marks issues.
@@ -10,13 +10,15 @@
  *        live (IMPORTRANGE, label links to the original cell) and the formulas stay live; a Level dropdown picks the level.
  *   3.5: sections start collapsed with the +/- on their title row (Ancillary tables stay open); blocks split by
  *        blank rows (e.g. a loot table's free / silver / gold) get their own group under their first row.
+ *   3.6: $-fixed references inside an Ancillary table move with it (e.g. =ROUND($O$137/16,0)); rows added past
+ *        row 1,000 no longer copy the green / tall row above them; every row is sized to fit its data.
  * 1) Builds ticket tabs from the hidden "_jobs" tab (used by Claude).
  * 2) Web app API for the "KM Ticket Copier" Chrome extension: checks ticket links
  *    (flag + ID, finds the right rows when a link is off) and builds the tab.
  * Source spreadsheets are only READ. Every write goes through guard_(), which blocks
  * any write outside THIS spreadsheet.
  */
-const VERSION = '3.5';
+const VERSION = '3.6';
 const JOBS = '_jobs';
 const GREEN = '#d9ead3';   // title rows with no issue (pastel green); 'gray' in jobs still means this
 const YELLOW = '#fff2b3';
@@ -124,6 +126,9 @@ function buildTab_(base, jobRows, cache) {
       }
       row = doJob_(sh, r, row, cache);
     });
+    // Every row fits its data ("Fit to data"): a multi-ID title or a wrapped cell gets taller, a plain row
+    // stays 21 px. Rows only; column widths are left as they are. Done before folding, while rows are open.
+    if (row > 1) { try { SpreadsheetApp.flush(); sh.autoResizeRows(1, row - 1); } catch (_) {} }
     // Sections start closed (only the title rows show; click + to open one), except Ancillary tables.
     // Inner blocks first, then their sections.
     FOLD_.sort((a, b) => b.depth - a.depth).forEach(g => { try { sh.getRowGroup(g.row, g.depth).collapse(); } catch (_) {} });
@@ -264,10 +269,14 @@ function copyBlock_(src, dst, inputs) {
   if (inputs) {
     const fa = src.getFormulas(), b = blockOf_(src, dst);
     f = f.map((row, i) => row.map((x, j) => {
-      if (!x || !reachesOutside_(fa[i][j], b.r1, b.c1, b.r2, b.c2)) return x;
+      if (!x) return x;
+      const out = reachesOutside_(fa[i][j], b.r1, b.c1, b.r2, b.c2);
+      // A $-fixed cell inside the table (e.g. =ROUND($O$137/16,0) pointing at the total row) must move with the
+      // table too: copied as is, it would point at that address in the data sheet instead.
+      if (!out && !/\$/.test(String(fa[i][j]).replace(/"([^"]|"")*"/g, ''))) return x;   // a $ inside quoted text doesn't count
       const g = relink_(fa[i][j], b, k => inputs.addr[k]);
-      if (!g) { conv++; return ''; }
-      linked++;
+      if (!g) { if (!out) return x; conv++; return ''; }
+      if (out) linked++;
       (a1f[g] = a1f[g] || []).push(a1_(b.r1 + b.dr + i, b.c1 + b.dc + j));
       return 'A1';   // marker: a formula, written below in A1 form
     }));
@@ -1049,7 +1058,20 @@ function freeName_(ss, base) {
   return base + '(' + i + ')';
 }
 function ensureCols_(sh, n) { guard_(sh); const m = sh.getMaxColumns(); if (n > m) sh.insertColumnsAfter(m, n - m); }
-function ensureRows_(sh, n) { guard_(sh); const m = sh.getMaxRows(); if (n > m) sh.insertRowsAfter(m, n - m); }
+// New rows copy the format of the row above them (Sheets does that), e.g. a green title row or a 650 px tall
+// Objective row, so every row after it came out green and tall. Rows are added with a blank spare margin and
+// reset to plain, 21 px rows, so the last row they copy from is always a blank one.
+function ensureRows_(sh, n) {
+  guard_(sh);
+  const m = sh.getMaxRows();
+  if (n <= m) return;
+  const add = n - m + 200;
+  sh.insertRowsAfter(m, add);
+  const fresh = sh.getRange(m + 1, 1, add, sh.getMaxColumns());
+  fresh.clearFormat();
+  fresh.clearDataValidations();
+  sh.setRowHeights(m + 1, add, 21);
+}
 function a1_(r, c) {
   let s = '';
   while (c > 0) { const m = (c - 1) % 26; s = String.fromCharCode(65 + m) + s; c = Math.floor((c - 1) / 26); }
