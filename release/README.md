@@ -1,12 +1,11 @@
 # KM Ticket Copier – install / update
 
-This zip has these folders:
+This zip has two folders:
 
 | Folder | What it is | Where it goes |
 |---|---|---|
 | `extension/` | The **KM Ticket Copier** Chrome extension | Chrome → `chrome://extensions` |
 | `apps-script/` | **KM Tools** (`km_tools.gs`) | Your target Google Sheet → Extensions → Apps Script |
-| `scripts/` | Optional: update KM Tools with one command (Mac) | See "Update with one command" in section 2 |
 
 Keep the extracted `km-ticket-copier` folder somewhere permanent (e.g. Documents), not in Downloads. Chrome loads the extension straight from it.
 
@@ -49,38 +48,3 @@ The popup header shows the installed KM Tools version (e.g. "KM Tools v3.6"). On
 1. Paste the new `apps-script/km_tools.gs` over the old code in Apps Script and click **Save**.
 2. Go to **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**. The URL stays the same.
 3. In the popup, click **Check again** in ①. It should show the new KM Tools version.
-
-### Update with one command (optional, Mac)
-
-Instead of the paste-and-deploy steps above, you can update KM Tools with one command. It puts the new `km_tools.gs` into your sheet's Apps Script and moves your **existing** web app to the new version, so the URL stays the same and the extension needs nothing.
-
-**Before you start:** do the KM Tools **First install** above once, so your sheet already has a KM Tools web app.
-
-**One-time setup** (about 5 minutes):
-1. Open **Terminal** and go to the extracted folder, for example:
-   ```bash
-   cd ~/Documents/km-ticket-copier
-   ```
-2. Run the setup:
-   ```bash
-   bash scripts/setup-km-deploy.sh
-   ```
-   It walks you through everything:
-   - installs Node and clasp, Google's official Apps Script tool, into `~/.local/node` (about 50 MB download, no admin password, nothing system-wide)
-   - opens a Google sign-in page: use the account that owns your data sheet and click **Allow**
-   - opens script.google.com/home/usersettings: turn **Google Apps Script API** ON, then press Enter in Terminal
-   - asks for your **Script ID**: your data sheet → **Extensions → Apps Script → Project Settings (⚙️) → IDs → Script ID**
-   - finds your KM Tools web app by itself. If you have more than one, it asks which one.
-
-   It saves your IDs in `scripts/km-deploy.env`. Keep that file: extracting a new zip over the folder doesn't overwrite it.
-
-**Every update after that:**
-1. Extract the new zip over the same `km-ticket-copier` folder, as for the extension.
-2. In Terminal, from that folder:
-   ```bash
-   bash scripts/deploy-km-tools.sh
-   ```
-   It ends with **✅ KM Tools x.y is live**. To only see what it would change, put `DRY_RUN=1 ` in front of the command.
-3. In the popup, click **Check again** in ①.
-
-If something goes wrong, the paste-and-deploy steps above still work as before.
