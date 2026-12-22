@@ -1,5 +1,5 @@
 /**
- * KM Tools v3.6 (2026-12-21): works in any sheet; checks the extension's target sheet ID; no tokens
+ * KM Tools v3.7 (2026-12-22): works in any sheet; checks the extension's target sheet ID; no tokens
  *   2.9: text like "11-15" stays text (no more date serials); Design Doc rows also copy their
  *        Ancillary/Chase reward table, and a Design Doc link on the wrong event row is fixed by event name.
  *   3.0: title rows with no issue are pastel green (were gray); yellow still marks issues.
@@ -12,13 +12,17 @@
  *        blank rows (e.g. a loot table's free / silver / gold) get their own group under their first row.
  *   3.6: $-fixed references inside an Ancillary table move with it (e.g. =ROUND($O$137/16,0)); rows added past
  *        row 1,000 no longer copy the green / tall row above them; every row is sized to fit its data.
+ *   3.7: copied rows whose formulas use another tab or outside cells (e.g. the calculation at the right of a Design
+ *        sheet) read those cells live with IMPORTRANGE instead of showing #REF!; links to rows whose IDs are all in
+ *        the ticket are copied as linked; label rows are left out; notes say what really changed; real open errors.
  * 1) Builds ticket tabs from the hidden "_jobs" tab (used by Claude).
  * 2) Web app API for the "KM Ticket Copier" Chrome extension: checks ticket links
  *    (flag + ID, finds the right rows when a link is off) and builds the tab.
  * Source spreadsheets are only READ. Every write goes through guard_(), which blocks
  * any write outside THIS spreadsheet.
  */
-const VERSION = '3.6';
+const VERSION = '3.7';
+const MAX_LIVE = 200;      // most cells per section read live with IMPORTRANGE; the rest are copied as values
 const JOBS = '_jobs';
 const GREEN = '#d9ead3';   // title rows with no issue (pastel green); 'gray' in jobs still means this
 const YELLOW = '#fff2b3';
@@ -198,19 +202,25 @@ function doJob_(sh, r, row, cache) {
         row = writeInputs_(sh, row, inputs, file);
       }
     }
+    let headAt = 0;
     if (hRow > 0) {   // 0 = the tab has no title row; the copied range starts with its own header
-      copyBlock_(src.getRange(hRow, c1, 1, cols), sh.getRange(row, 1, 1, cols));
+      copyBlock_(src.getRange(hRow, c1, 1, cols), sh.getRange(row, 1, 1, cols), null, { file: file });
       sh.getRange(row, 1, 1, cols).setFontWeight('bold');
+      headAt = row;
       row++;
     }
-    // Formulas that use outside cells which can't be linked as an input (a range such as Fund!A1:A9,
+    // Ancillary tables: formulas that use outside cells which can't be linked as an input (a range such as Fund!A1:A9,
     // INDIRECT, OFFSET, another file, a named range) would show #REF! or wrong numbers in the data sheet,
     // so they are copied as the value they display. Formulas inside the table stay live.
-    const res = copyBlock_(src.getRange(sRow, c1, n, cols), sh.getRange(row, 1, n, cols), inputs);
+    // Every other section: a cell whose formula reaches outside the copied rows is read live from that same
+    // source cell (IMPORTRANGE), see copyBlock_.
+    const res = copyBlock_(src.getRange(sRow, c1, n, cols), sh.getRange(row, 1, n, cols), inputs,
+      inputs ? null : { file: file, hRow: hRow, headAt: headAt });
     const s_ = k => k > 1 ? 's' : '';
     const msg = (res.linked ? res.linked + ' formula' + s_(res.linked) + ' used cells outside this table → linked to the Inputs above' : '') +
       (res.linked && res.conv ? '; ' : '') +
-      (res.conv ? res.conv + ' formula' + s_(res.conv) + ' used cells outside this table → copied as the value shown' : '');
+      (res.conv ? res.conv + ' formula' + s_(res.conv) + ' used cells outside this table → copied as the value shown' : '') +
+      (res.live ? (res.conv ? '; ' : '') + res.live + ' cell' + s_(res.live) + ' calculated from other tabs or rows → live from the source (IMPORTRANGE). #REF!? Click it → Allow access' : '');
     if (msg && titleLen) sh.getRange(titleRow, titleLen + 1).setValue('ℹ️ ' + msg).setFontStyle('italic');
     const dataTop = row;
     row += n;
@@ -260,11 +270,13 @@ function blocksOf_(vals) {
 // date or number gets the Plain-text format, so it is stored exactly as in the source.
 // inputs (chase tables, from outsideInputs_): formulas reaching outside the copied block point at the
 // Inputs block instead; the ones that can't are written as their current value.
-// Returns { conv: formulas turned into values, linked: formulas pointed at the inputs }.
-function copyBlock_(src, dst, inputs) {
+// live (all other sections: { file, hRow, headAt }): a cell whose formula reaches outside the copied rows becomes
+// an IMPORTRANGE of that same source cell; $-fixed references to the title row or to copied rows move with them.
+// Returns { live: cells read with IMPORTRANGE, conv: formulas turned into values, linked: formulas pointed at the inputs }.
+function copyBlock_(src, dst, inputs, live) {
   guard_(dst.getSheet());
   const vals = src.getValues();
-  let f = src.getFormulasR1C1(), conv = 0, linked = 0;
+  let f = src.getFormulasR1C1(), conv = 0, linked = 0, nLive = 0;
   const a1f = {};   // A1 formula → destination cells (formulas rewritten to use the inputs)
   if (inputs) {
     const fa = src.getFormulas(), b = blockOf_(src, dst);
@@ -280,9 +292,23 @@ function copyBlock_(src, dst, inputs) {
       (a1f[g] = a1f[g] || []).push(a1_(b.r1 + b.dr + i, b.c1 + b.dc + j));
       return 'A1';   // marker: a formula, written below in A1 form
     }));
+  } else if (live && f.some(row => row.some(x => x))) {
+    const fa = src.getFormulas(), b = blockOf_(src, dst);
+    const url = 'https://docs.google.com/spreadsheets/d/' + live.file, tab = "'" + b.tab.replace(/'/g, "''") + "'!";
+    f = f.map((row, i) => row.map((x, j) => {
+      if (!x) return x;
+      if (!reachesOutside_(fa[i][j], b.r1, b.c1, b.r2, b.c2, live.hRow)) return shiftFixed_(x, b, live);
+      if (nLive >= MAX_LIVE) { conv++; return ''; }
+      nLive++;
+      const g = '=IMPORTRANGE("' + url + '","' + (tab + a1_(b.r1 + i, b.c1 + j)).replace(/"/g, '""') + '")';
+      a1f[g] = [a1_(b.r1 + b.dr + i, b.c1 + b.dc + j)];
+      return 'A1';
+    }));
   }
   // A blank format (e.g. a Plain-text cell with no pattern holding a number) would show the copied value as empty: use Automatic.
-  const fmts = src.getNumberFormats().map((row, i) => row.map((fm, j) => (!f[i][j] && misreadable_(vals[i][j])) ? '@' : (fm || 'General')));
+  // A formula written into a Plain-text cell would stay text, so a rewritten formula gets Automatic there.
+  const fmts = src.getNumberFormats().map((row, i) => row.map((fm, j) => (!f[i][j] && misreadable_(vals[i][j])) ? '@'
+    : (f[i][j] === 'A1' && fm === '@') ? 'General' : (fm || 'General')));
   dst.setNumberFormats(fmts);
   dst.setValues(vals.map((row, i) => row.map((v, j) => (f[i][j] ? '' : fmts[i][j] === '@' ? v : textSafe_(v)))));
   const byFormula = {};
@@ -299,7 +325,18 @@ function copyBlock_(src, dst, inputs) {
   dst.setFontStyles(src.getFontStyles());
   dst.setHorizontalAlignments(src.getHorizontalAlignments());
   dst.setWrapStrategies(src.getWrapStrategies());
-  return { conv: conv, linked: linked };
+  return { conv: conv, linked: linked, live: nLive };
+}
+
+// $-fixed rows / columns in an R1C1 formula of a copied block: E$6 on the title row → the copied title row,
+// $AE$169 inside the block → its new place. Relative references need nothing; text in quotes is left alone.
+function shiftFixed_(x, b, live) {
+  const REF = /(^|[^A-Z0-9_.])R(\d+|\[-?\d+\])?C(\d+|\[-?\d+\])?(?![A-Z0-9_(\[])/gi;
+  return x.split(/("(?:[^"]|"")*")/).map((p, k) => k % 2 ? p : p.replace(REF, (all, pre, r, c) => {
+    if (/^\d/.test(r || '')) r = Number(r) === live.hRow ? live.headAt : Number(r) + b.dr;
+    if (/^\d/.test(c || '')) c = Number(c) + b.dc;
+    return pre + 'R' + (r === undefined ? '' : r) + 'C' + (c === undefined ? '' : c);
+  })).join('');
 }
 
 // ───────────────────────── Chase tables: Inputs block ─────────────────────────
@@ -513,8 +550,8 @@ function build_(plan, decisions) {
   // Chase-reward tables linked from a Design Doc row: copied right after it, only the linked range.
   const addChase = list => (list || []).forEach(c => {
     if (c.noAccess) {
-      add('title', [c.label, c.url], 'yellow', '⚠️ No access to this spreadsheet → link only, not copied');
-      report.push({ label: c.label, result: 'text', color: 'yellow', note: 'No access to the linked spreadsheet' });
+      add('title', [c.label, c.url], 'yellow', '⚠️ ' + c.noAccess + ' → link only, not copied');
+      report.push({ label: c.label, result: 'text', color: 'yellow', note: c.noAccess });
       return;
     }
     add('blank');
@@ -700,7 +737,7 @@ function checkLink_(s, ctx) {
   try { src = srcSheet_(ln.file, ln.gid, ctx.files); }
   catch (e) {
     return { id: s.id, kind: 'title', label: s.label, title: [s.label, ln.url], color: 'yellow',
-             note: '⚠️ No access to this spreadsheet → link only, not copied' };
+             note: '⚠️ ' + openError_(e) + ' → link only, not copied' };
   }
   const header = Math.max(1, src.getFrozenRows());
   const width = src.getLastColumn();
@@ -717,13 +754,13 @@ function checkLink_(s, ctx) {
     if (flagCol >= 0) {
       const fl = src.getRange(ln.start, flagCol + 1, ln.end - ln.start + 1, 1).getDisplayValues()
         .map(r => String(r[0]).trim()).filter(f => f && f.toLowerCase() !== 'ignore');
-      return flagCheck_(s, ctx, src, base, linked, flagCol, header, fl);
+      return flagCheck_(s, ctx, src, base, linked, flagCol, header, fl, ln, '');
     }
     // No Flag/ID column at all (design docs, "Must match" reference tables): only the event name can be checked.
     if (flagCol < 0 && !src.getFrozenRows()) base.src.header = 0;   // no title row: the range's own first row is its header
     const vals = src.getRange(ln.start, 1, ln.end - ln.start + 1, width).getDisplayValues();
     const sum = ctx.summary.toLowerCase();
-    const nameOk = vals.some(r => r.some(v => v && v.length >= 6 && sum.indexOf(String(v).toLowerCase()) >= 0));
+    const nameOk = vals.some(r => r.some(v => v && v.length >= 6 && !GENERIC.test(String(v).trim()) && sum.indexOf(String(v).toLowerCase()) >= 0));
     const isDesign = /design/i.test(s.label);
     // Chase reward: the event row's Ancillary/Chase column links to a highlighted reward table; it is copied after the row.
     const chaseOf = (a, b) => chaseFor_(src, a, b, ln.file, ln.gid, ctx);
@@ -731,10 +768,15 @@ function checkLink_(s, ctx) {
       note: '⚠️ No flag/ID column, checked by event name' + (dateIn_(vals, ctx.text) ? ' + date' : '') });
     // Design Doc link on the wrong event row: find the row for this event (name, then date / flag).
     const ev = isDesign ? findEventRow_(src, ctx, header) : null;
+    if (ev && ev.rows.some(r => r >= ln.start && r <= ln.end)) return Object.assign(base, { color: 'yellow', chase: chaseOf(ln.start, ln.end),
+      note: '⚠️ No flag/ID column, checked by ' + ev.why });
     if (ev && ev.sure) {
       return Object.assign(base, { src: Object.assign(base.src, { start: ev.row, end: ev.row }), color: 'yellow', chase: chaseOf(ev.row, ev.row),
         note: '⚠️ Link was off (' + ln.start + '–' + ln.end + ' is not this event) → copied the event row ' + ev.row + ' (' + ev.why + ')' });
     }
+    // No row carries the event's name: a linked row with the ticket's date is kept as linked.
+    if (isDesign && !ev && dateIn_(vals, ctx.text)) return Object.assign(base, { color: 'yellow', chase: chaseOf(ln.start, ln.end),
+      note: '⚠️ Event name not found in this tab; the linked row has the ticket date → copied as linked, please check' });
     const fix = ev ? { start: ev.row, end: ev.row, flagMatched: false } : null;
     return Object.assign(base, { color: '', reason: 'no Flag/ID column to check', ticketFlag: ctx.flag, fix: fix,
       chaseLinked: chaseOf(ln.start, ln.end), chaseFix: fix ? chaseOf(fix.start, fix.end) : null,
@@ -744,61 +786,120 @@ function checkLink_(s, ctx) {
 
   const tids = s.ids.length ? s.ids : ctx.allIds;
   const cross = !s.ids.length;
-  const top = Math.max(header + 1, ln.start - 1), bot = ln.end + 1;
-  const col = c => c < 0 ? [] : src.getRange(top, c + 1, bot - top + 1, 1).getDisplayValues().map(r => String(r[0]).trim());
+  // Label ("ignore") and blank rows at the edges of the link are not part of the table.
+  const lk = trimLink_(src, ln, flagCol, header);
+  const n = lk.end - lk.start + 1;
+  const col = c => c < 0 ? [] : src.getRange(lk.start, c + 1, n, 1).getDisplayValues().map(r => String(r[0]).trim());
   const F = col(flagCol), I = col(idCol);
-  const off = ln.start - top;
-  const rowsI = I.slice(off, off + (ln.end - ln.start + 1));
-  const rowsF = F.slice(off, off + (ln.end - ln.start + 1));
-  const ids = rowsI.filter(Boolean), flags = rowsF.filter(f => f && f.toLowerCase() !== 'ignore');
-  const idOk = ids.length > 0 && ids.every(id => tids.some(t => idMatch_(id, t, cross)));
+  const isLabel = i => (F[i] || '').toLowerCase() === 'ignore';
+  const ids = I.filter((x, i) => x && !isLabel(i)), flags = F.filter((f, i) => f && !isLabel(i));
+  const known = id => tids.some(t => idMatch_(id, t, cross));
+  const idOk = ids.length > 0 && ids.every(known);
   const exact = ids.length > 0 && ids.every(id => tids.indexOf(id) >= 0);
   const flagOk = flags.every(f => f === ctx.flag);
   const flagEmpty = flags.length === 0;
+  const as = (b, color, note) => Object.assign(base, { src: Object.assign(base.src, { start: b.start, end: b.end }), color: color, note: note || '' });
+  const trimmed = lk.start !== ln.start || lk.end !== ln.end
+    ? 'ℹ️ Label / blank rows of the link left out (' + ln.start + '–' + ln.end + ' → ' + lk.start + '–' + lk.end + ')' : '';
+  const was = '⚠️ Link was off (' + ln.start + '–' + ln.end + ' = ' + (ids[0] || 'empty rows') + (flags[0] ? ' / ' + flags[0] : '') + ') → copied fixed rows ';
 
-  // Field has no ID of its own (e.g. Loot Table Link): the ticket's Flag is the universal check.
-  if (!s.ids.length && flagCol >= 0) return flagCheck_(s, ctx, src, base, linked, flagCol, header, flags);
-
-  if (idOk && flagOk) {
-    // Did the link cut off part of the block?
-    const aboveI = off > 0 ? I[0] : '', aboveF = off > 0 ? F[0] || '' : '';
-    const belowI = I[I.length - 1] || '', belowF = F[F.length - 1] || '';
-    const cont = (i, f) => i && tids.some(t => idMatch_(i, t, cross)) && (flagEmpty ? !f : f === ctx.flag);
-    if (cont(aboveI, aboveF) || cont(belowI, belowF)) {
-      const b = findBlock_(src, idCol, flagCol, tids, ctx.flag, cross, ln.start);
-      if (b) return Object.assign(base, { src: Object.assign(base.src, b), color: 'yellow',
-        note: '⚠️ Link cut off part of the block (' + ln.start + '–' + ln.end + ') → copied rows ' + b.start + '–' + b.end });
+  // Field has no ID of its own (e.g. Loot Table Link): the ticket's Flag is the universal check, unless the
+  // ticket lists every linked ID. Then the linked rows are exactly what is meant: a flag such as store-bp35v2
+  // is shared by all offers of the month, so its other rows don't belong to this ticket.
+  if (!s.ids.length && flagCol >= 0) {
+    if (exact && flagOk && !flagEmpty) return as(lk, 'gray', trimmed);
+    // The link also holds other rows, but the ticket lists its own (2+ IDs with the ticket flag in this tab): copy only those.
+    const mine = ctx.flag && tids.length > 1 ? findBlock_(src, idCol, flagCol, tids, ctx.flag, cross, true) : null;
+    if (mine && mine.flagMatched && mine.end > mine.start) {
+      const got = uniq_(src.getRange(mine.start, idCol + 1, mine.end - mine.start + 1, 1).getDisplayValues().map(r => String(r[0]).trim()).filter(Boolean));
+      if (got.length > 1) return as(mine, 'yellow', '⚠️ Link holds rows that are not in the ticket (' + ln.start + '–' + ln.end + ') → copied only the ticket IDs, rows ' + mine.start + '–' + mine.end);
     }
-    return Object.assign(base, { color: 'gray' });
+    return flagCheck_(s, ctx, src, base, linked, flagCol, header, flags, lk, trimmed);
   }
-  if (idOk && exact && !flagOk && !flagEmpty) {
-    return Object.assign(base, { color: 'yellow', note: '⚠️ Flag ' + uniq_(flags).join(', ') + ' ≠ ticket (reused / shared data)' });
+
+  // Right place: the IDs fit, or the ticket flag is on every row and at least one ID fits (a loot table
+  // has a different ID on each row).
+  if (flagOk && (idOk || (!flagEmpty && ids.some(known)))) {
+    const listed = uniq_(s.ids);
+    if (exact && listed.length > 1 && listed.every(t => ids.indexOf(t) >= 0)) return as(lk, 'gray', trimmed);   // every ID of the field is there
+    const b = growLink_(src, idCol, flagCol, lk, ids, tids, flagEmpty ? '' : ctx.flag, cross, exact, header);
+    if (b.start < lk.start || b.end > lk.end) {
+      return as(b, 'yellow', '⚠️ Link cut off part of the block (' + ln.start + '–' + ln.end + ') → copied rows ' + b.start + '–' + b.end);
+    }
+    return as(lk, 'gray', trimmed);
+  }
+  if (exact && !flagOk) {
+    // Right ID, another event's flag: use the ticket's own rows when they exist, else it is shared data.
+    const own = ctx.flag ? findBlock_(src, idCol, flagCol, tids, ctx.flag, cross, true) : null;
+    if (own && own.flagMatched) return as(own, 'yellow', was + own.start + '–' + own.end);
+    return as(lk, 'yellow', '⚠️ Flag ' + uniq_(flags).join(', ') + ' ≠ ticket (reused / shared data)');
   }
   // Link points to the wrong place: find the block with the ticket ID + flag.
-  const b = findBlock_(src, idCol, flagCol, tids, ctx.flag, cross, null);
+  const b = findBlock_(src, idCol, flagCol, tids, ctx.flag, cross, false);
+  if (b && b.flagMatched) return as(b, 'yellow', was + b.start + '–' + b.end);
   const found = (ids[0] || 'empty rows') + (flags[0] ? ' / ' + flags[0] : '');
-  if (b && b.flagMatched) {
-    return Object.assign(base, { src: Object.assign(base.src, b), color: 'yellow',
-      note: '⚠️ Link was off (' + ln.start + '–' + ln.end + ' = ' + found + ') → copied fixed rows ' + b.start + '–' + b.end });
-  }
+  if (flagOk && !flagEmpty) return as(lk, 'yellow', '⚠️ Flag matches, but ' + found.split(' / ')[0] + ' is not an ID of this field → copied as linked');
   return Object.assign(base, { color: '', reason: 'rows hold ' + found, ticketFlag: ctx.flag,
     ask: ask_(s, linked, 'rows hold ' + found + ' (ticket flag ' + (ctx.flag || 'none') + ')', b) , fix: b || null });
+}
+
+// The link without the "ignore" label rows and fully blank rows at its edges (at most 5 per side).
+function trimLink_(sh, ln, flagCol, header) {
+  const w = sh.getLastColumn();
+  const drop = r => {
+    if (r <= header) return true;
+    const v = sh.getRange(r, 1, 1, w).getDisplayValues()[0].map(x => String(x).trim());
+    return v.every(x => !x) || (flagCol >= 0 && v[flagCol].toLowerCase() === 'ignore');
+  };
+  let a = ln.start, b = ln.end;
+  while (a < b && a - ln.start < 5 && drop(a)) a++;
+  while (b > a && ln.end - b < 5 && drop(b)) b--;
+  return a === b && drop(a) ? { start: ln.start, end: ln.end } : { start: a, end: b };
+}
+
+// Rows of the same table just above / below the link. A row belongs when its flag is the ticket's and its ID
+// fits the ticket or shares 5+ leading parts with a linked ID. Up to 2 blank rows are bridged (loot free /
+// silver / gold parts), but when every linked ID is listed in the ticket, only to another listed ID.
+function growLink_(sh, idCol, flagCol, lk, ids, tids, flag, cross, exact, header) {
+  const last = sh.getLastRow(), W = 3000;
+  const stems = {};
+  ids.forEach(x => { const p = x.split('.'); if (p.length > 5) stems[p.slice(0, 5).join('.')] = 1; });
+  const same = (id, gap) => {
+    if (gap && exact) return tids.indexOf(id) >= 0;
+    if (tids.some(t => idMatch_(id, t, cross))) return true;
+    return !!flag && !!stems[id.split('.').slice(0, 5).join('.')];
+  };
+  const read = (a, b, c) => c < 0 ? null : sh.getRange(a, c + 1, b - a + 1, 1).getDisplayValues().map(r => String(r[0]).trim());
+  const walk = (a, b, down) => {   // rows a–b next to the link; returns how many belong
+    if (a > b) return 0;
+    const I = read(a, b, idCol), F = read(a, b, flagCol) || I.map(() => '');
+    if (!down) { I.reverse(); F.reverse(); }
+    let keep = 0, gap = 0;
+    for (let i = 0; i < I.length; i++) {
+      if (!I[i] && !F[i]) { if (++gap > 2) break; continue; }
+      if (!I[i] || F[i] !== flag || !same(I[i], gap)) break;
+      keep = i + 1; gap = 0;
+    }
+    return keep;
+  };
+  return { start: lk.start - walk(Math.max(header + 1, lk.start - W), lk.start - 1, false),
+           end: lk.end + walk(lk.end + 1, Math.min(last, lk.end + W), true) };
 }
 
 // Fields with no ID of their own: the ticket flag decides.
 // Copy without asking ONLY when the linked rows visibly carry the ticket flag (a cut-off block is extended).
 // Otherwise ask: Copy fixed rows (the rows with the ticket flag, if found) / Copy as linked / Skip.
-function flagCheck_(s, ctx, src, base, linked, flagCol, header, flags) {
+function flagCheck_(s, ctx, src, base, linked, flagCol, header, flags, lk, trimmed) {
   const ln = s.ln, flag = ctx.flag;
   const blocks = flag ? flagBlocks_(src, flagCol, flag, header) : [];
   const span = b => b.start + '–' + b.end;
   if (flag && flags.length && flags.every(f => f === flag)) {
-    const b = blocks.filter(x => x.start <= ln.end && x.end >= ln.start)[0];
-    if (b && (b.start < ln.start || b.end > ln.end)) {
+    const b = blocks.filter(x => x.start <= lk.end && x.end >= lk.start)[0];
+    if (b && (b.start < lk.start || b.end > lk.end)) {
       return Object.assign(base, { src: Object.assign(base.src, { start: b.start, end: b.end }), color: 'yellow',
         note: '⚠️ Link cut off part of the flag ' + flag + ' rows (' + ln.start + '–' + ln.end + ') → copied rows ' + span(b) });
     }
-    return Object.assign(base, { color: 'gray' });
+    return Object.assign(base, { src: Object.assign(base.src, { start: lk.start, end: lk.end }), color: 'gray', note: trimmed });
   }
   const found = flags.length ? 'flag ' + uniq_(flags).slice(0, 2).join(', ') : 'no flag';
   const near = blocks.slice().sort((x, y) => Math.abs(x.start - ln.start) - Math.abs(y.start - ln.start))[0] || null;
@@ -863,19 +964,16 @@ function idMatch_(id, tid, cross) {
   return false;
 }
 
+// listedOnly: keep only rows whose ID the ticket lists (a flag can be shared by many offers).
 // Finds the block for the ticket. Prefers a hit whose flag = ticket flag, then
 // expands while the flag stays the same (or, with no flags, while the ID family matches).
-function findBlock_(sh, idCol, flagCol, tids, flag, cross, nearRow) {
+function findBlock_(sh, idCol, flagCol, tids, flag, cross, listedOnly) {
   const last = sh.getLastRow();
   let hits = [];
-  if (nearRow) hits = [nearRow];
-  else {
-    tids.forEach(t => {
-      sh.getRange(1, idCol + 1, last, 1).createTextFinder(t).matchEntireCell(true).findAll()
-        .forEach(r => hits.push(r.getRow()));
-    });
-    if (!hits.length && cross) return null;
-  }
+  tids.forEach(t => {
+    sh.getRange(1, idCol + 1, last, 1).createTextFinder(t).matchEntireCell(true).findAll()
+      .forEach(r => hits.push(r.getRow()));
+  });
   if (!hits.length) return null;
   const flagAt = r => flagCol < 0 ? '' : String(sh.getRange(r, flagCol + 1).getDisplayValue()).trim();
   hits.sort((a, b) => a - b);
@@ -886,7 +984,7 @@ function findBlock_(sh, idCol, flagCol, tids, flag, cross, nearRow) {
   const ids = sh.getRange(top, idCol + 1, bot - top + 1, 1).getDisplayValues().map(r => String(r[0]).trim());
   const fl = flagCol < 0 ? ids.map(() => '') : sh.getRange(top, flagCol + 1, bot - top + 1, 1).getDisplayValues().map(r => String(r[0]).trim());
   const useFlag = flagMatched && flag;
-  const inBlock = i => useFlag ? fl[i] === flag : (ids[i] && tids.some(t => idMatch_(ids[i], t, cross)));
+  const inBlock = i => useFlag ? fl[i] === flag && (!listedOnly || tids.indexOf(ids[i]) >= 0) : (ids[i] && tids.some(t => idMatch_(ids[i], t, cross)));
   let s = hit - top, e = hit - top;
   const grow = (i, step) => {
     let gap = 0, keep = i;
@@ -904,6 +1002,7 @@ function findBlock_(sh, idCol, flagCol, tids, flag, cross, nearRow) {
 // ───────────────────────── Design Doc: event row + chase reward ─────────────────────────
 // The row whose event name (first line of a cell, 6+ chars) appears in the ticket summary.
 // Longest name wins; ties are broken by the ticket's date and flag. sure = exactly one best row.
+const GENERIC = /^(week|wk|day|phase|part|event|season|month)s?[\s\d.:-]*$/i;   // section headers such as "Week 2", not event names
 function findEventRow_(sh, ctx, header) {
   const last = Math.min(sh.getLastRow(), 5000), w = sh.getLastColumn();
   if (last <= header) return null;
@@ -914,7 +1013,7 @@ function findEventRow_(sh, ctx, header) {
     let len = 0;
     r.forEach(v => {
       const name = String(v).split('\n')[0].trim();
-      if (name.length >= 6 && !/^https?:/i.test(name) && !/^[\d\s\/.:-]+$/.test(name) && sum.indexOf(name.toLowerCase()) >= 0) len = Math.max(len, name.length);
+      if (name.length >= 6 && !/^https?:/i.test(name) && !/^[\d\s\/.:-]+$/.test(name) && !GENERIC.test(name) && sum.indexOf(name.toLowerCase()) >= 0) len = Math.max(len, name.length);
     });
     if (!len) return;
     const date = dateIn_([r], ctx.text), flag = !!ctx.flag && r.some(v => String(v).indexOf(ctx.flag) >= 0);
@@ -924,7 +1023,7 @@ function findEventRow_(sh, ctx, header) {
     else if (score === best[0].score) best.push(hit);
   });
   if (!best.length) return null;
-  return Object.assign(best[0], { sure: best.length === 1 });
+  return Object.assign(best[0], { sure: best.length === 1, rows: best.map(b => b.row) });
 }
 
 // Links in the event row's "Ancillary Rewards" / "Chase Reward" column → the highlighted tables to copy.
@@ -955,7 +1054,7 @@ function chaseFor_(sh, r1, r2, file, gid, ctx) {
   return out.map((L, k) => {
     const label = col.title + (out.length > 1 ? ' (' + (k + 1) + ')' : '');
     let tab;
-    try { tab = srcSheet_(L.file, L.gid, ctx.files); } catch (e) { return { label: label, url: L.url, noAccess: true }; }
+    try { tab = srcSheet_(L.file, L.gid, ctx.files); } catch (e) { return { label: label, url: L.url, noAccess: openError_(e) }; }
     const cols = L.c1 ? a1_(L.r1, L.c1).replace(/\d+$/, '') + L.r1 + ':' + a1_(L.r2, L.c2 || L.c1).replace(/\d+$/, '') + L.r2 : L.r1 + ':' + L.r2;
     return { label: label, where: tab.getName() + ' ' + cols,
              src: { file: L.file, gid: L.gid, header: 0, start: L.r1, end: L.r2, c1: L.c1 || '', c2: L.c1 ? (L.c2 || L.c1) : '' } };
@@ -1003,7 +1102,8 @@ function textSafe_(v) {
 // Does an A1 formula use anything outside rows r1–r2 / columns c1–c2 of its own tab?
 // Yes for: another tab or file (Fund!B123, 'My tab'!A1), IMPORTRANGE / INDIRECT / OFFSET / IMPORT…,
 // named ranges, whole columns or rows (A:A, 3:3), and any cell or range outside the block ($E$6, $C$85).
-function reachesOutside_(fa, r1, c1, r2, c2) {
+// hRow (optional): the copied title row; a $-fixed single cell on it (E$6) counts as inside.
+function reachesOutside_(fa, r1, c1, r2, c2, hRow) {
   let s = String(fa || '').replace(/"([^"]|"")*"/g, '""');          // ignore text inside quotes
   if (/!/.test(s) || /\b(IMPORTRANGE|INDIRECT|OFFSET|IMPORTDATA|IMPORTXML|IMPORTHTML|IMPORTFEED|GETPIVOTDATA)\s*\(/i.test(s)) return true;
   if (/(^|[^A-Z0-9_$.])\$?[A-Z]{1,3}:\$?[A-Z]{1,3}(?![A-Z0-9_(])/i.test(s) || /(^|[^A-Z0-9_$.:])\$?\d+:\$?\d+(?![\d.])/.test(s)) return true;
@@ -1011,6 +1111,7 @@ function reachesOutside_(fa, r1, c1, r2, c2) {
   const REF = /(^|[^A-Z0-9_.])(\$?([A-Z]{1,3})\$?(\d+))(?::\$?([A-Z]{1,3})\$?(\d+))?(?![A-Z0-9_(])/gi;
   let out = false;
   const cleaned = s.replace(REF, (all, pre, _a, ca, ra, cb, rb) => {
+    if (hRow && !cb && Number(ra) === hRow && /\$\d+$/.test(_a) && colNum_(ca) >= c1 && colNum_(ca) <= c2) return pre + ' ';
     if (!inside(colNum_(ca), Number(ra)) || (cb && !inside(colNum_(cb), Number(rb)))) out = true;
     return pre + ' ';
   });
@@ -1037,10 +1138,23 @@ function misreadable_(v) {
 }
 function srcSheet_(file, gid, cache) {
   if (file === target_().getId()) throw new Error('Source cannot be the data sheet itself');
-  const ss = cache[file] = cache[file] || SpreadsheetApp.openById(file);
+  if (!cache[file]) {
+    try { cache[file] = SpreadsheetApp.openById(file); }
+    catch (e) {
+      if (/permission|access denied|not found|does not exist/i.test(e.message)) throw e;
+      Utilities.sleep(1500);   // a timeout or service error: try once more
+      cache[file] = SpreadsheetApp.openById(file);
+    }
+  }
+  const ss = cache[file];
   const sh = ss.getSheets().filter(s => String(s.getSheetId()) === String(gid))[0];
   if (!sh) throw new Error('tab gid ' + gid + ' not found in ' + file);
   return sh;
+}
+// Why a linked sheet could not be opened: a real permission problem, or the error Google gave.
+function openError_(e) {
+  const m = String((e && e.message) || e);
+  return /permission|access denied/i.test(m) ? 'No access to this spreadsheet' : 'Could not open this sheet (' + m.slice(0, 150) + ')';
 }
 function jobsSheet_(ss) {
   let sh = ss.getSheetByName(JOBS);
